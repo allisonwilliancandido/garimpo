@@ -8,7 +8,7 @@ import { aleatorio, iguais } from "@/lib/cripto";
 import { db } from "@/lib/db";
 import { enviarEmailAdmin } from "@/lib/email";
 import { moverEtapa, registrarEvento } from "@/lib/negocios";
-import { brl } from "@/lib/etapas";
+import { dinheiro } from "@/lib/planos";
 
 /**
  * Cobranças: um link /pagar/{token} que abre o pagamento no provedor ligado.
@@ -25,6 +25,12 @@ export type NovaCobranca = {
   negocioId?: string | null;
   validadeDias?: number;
   agenteNome?: string | null;
+  /** Padrão BRL. USD sai sempre pela Stripe. */
+  moeda?: "BRL" | "USD";
+  /** Padrão AVULSA. RECORRENTE = assinatura mensal; PARCELADA = cartão em N vezes (só R$/Asaas). */
+  tipo?: "AVULSA" | "RECORRENTE" | "PARCELADA";
+  parcelas?: number;
+  planoId?: string | null;
 };
 
 type Criado = { externoId: string | null; urlPagamento: string | null; pixCopiaCola: string | null };
@@ -112,10 +118,11 @@ async function criarStripe(v: Valores, c: NovaCobranca, token: string, base: str
     method: "POST",
     headers: { authorization: `Bearer ${v.secretKey}`, "content-type": "application/x-www-form-urlencoded" },
     body: formulario({
-      mode: "payment",
+      mode: c.tipo === "RECORRENTE" ? "subscription" : "payment",
       "line_items[0][quantity]": 1,
-      "line_items[0][price_data][currency]": String(v.moeda || "brl").toLowerCase(),
+      "line_items[0][price_data][currency]": String(c.moeda ?? v.moeda ?? "brl").toLowerCase(),
       "line_items[0][price_data][unit_amount]": c.valor,
+      "line_items[0][price_data][recurring][interval]": c.tipo === "RECORRENTE" ? "month" : undefined,
       "line_items[0][price_data][product_data][name]": c.titulo.slice(0, 250),
       "line_items[0][price_data][product_data][description]": c.descricao ?? undefined,
       client_reference_id: token,
@@ -158,9 +165,12 @@ async function criarAsaas(v: Valores, c: NovaCobranca, token: string, base: stri
       name: c.titulo.slice(0, 250),
       description: c.descricao ?? undefined,
       value: c.valor / 100,
-      billingType: "UNDEFINED",
-      chargeType: "DETACHED",
-      dueDateLimitDays: 5,
+      // Parcelado só aceita cartão; recorrente e avulso deixam o cliente escolher Pix ou cartão.
+      billingType: c.tipo === "PARCELADA" ? "CREDIT_CARD" : "UNDEFINED",
+      chargeType: c.tipo === "RECORRENTE" ? "RECURRENT" : c.tipo === "PARCELADA" ? "INSTALLMENT" : "DETACHED",
+      subscriptionCycle: c.tipo === "RECORRENTE" ? "MONTHLY" : undefined,
+      maxInstallmentCount: c.tipo === "PARCELADA" ? c.parcelas ?? 6 : undefined,
+      dueDateLimitDays: c.tipo === "PARCELADA" ? undefined : 5,
       externalReference: token,
       callback: base.startsWith("https://") ? { successUrl: `${base}/pagar/${token}`, autoRedirect: true } : undefined,
     }),
@@ -179,10 +189,36 @@ async function conferirAsaas(v: Valores, linkId: string | null): Promise<boolean
 
 // ------------------------------------------------------------ comum
 
-export async function criarCobranca(c: NovaCobranca, req?: Request) {
+/**
+ * Quem cobra: US$ sai sempre pela Stripe; R$ sai pelo checkout ativo. Assinatura
+ * e parcelamento em R$ só existem no Asaas, então usam ele mesmo que outro esteja ativo.
+ */
+async function escolherProvedor(c: NovaCobranca): Promise<{ id: string; valores: Valores }> {
+  const moeda = c.moeda ?? "BRL";
+  const tipo = c.tipo ?? "AVULSA";
+  if (moeda === "USD") {
+    if (tipo === "PARCELADA") throw new Error("Parcelamento só existe em R$.");
+    const v = await integracao("checkout", "stripe");
+    if (!v) throw new Error("Para cobrar em US$, ligue a Stripe em Conexões → Checkout.");
+    return { id: "stripe", valores: v };
+  }
   const a = await ativo("checkout");
+  if (tipo !== "AVULSA") {
+    if (a?.id === "asaas") return a;
+    const v = await integracao("checkout", "asaas");
+    if (!v) throw new Error(`${tipo === "RECORRENTE" ? "Assinatura mensal" : "Parcelamento"} em R$ precisa do Asaas. Ligue em Conexões → Checkout.`);
+    return { id: "asaas", valores: v };
+  }
   if (!a) throw new Error("Nenhum checkout ligado. Escolha um em Conexões → Checkout.");
-  if (!Number.isInteger(c.valor) || c.valor < 100) throw new Error("Valor mínimo: R$ 1,00 (em centavos: 100).");
+  if (a.id === "stripe") throw new Error("A Stripe está ativa só para US$. Para cobrar em R$, ative o Asaas, o Mercado Pago ou o Pix direto.");
+  return a;
+}
+
+export async function criarCobranca(c: NovaCobranca, req?: Request) {
+  const a = await escolherProvedor(c);
+  const moeda = c.moeda ?? "BRL";
+  const tipo = c.tipo ?? "AVULSA";
+  if (!Number.isInteger(c.valor) || c.valor < 100) throw new Error("Valor mínimo: 1,00 (em centavos: 100).");
   const token = aleatorio(12).replace(/[^A-Za-z0-9]/g, "").slice(0, 14) + aleatorio(3).replace(/[^A-Za-z0-9]/g, "");
   const base = await enderecoPublico(req);
   let criado: Criado;
@@ -199,6 +235,10 @@ export async function criarCobranca(c: NovaCobranca, req?: Request) {
       titulo: c.titulo.slice(0, 200),
       descricao: c.descricao ?? null,
       valor: c.valor,
+      moeda,
+      tipo,
+      parcelas: tipo === "PARCELADA" ? c.parcelas ?? 6 : null,
+      planoId: c.planoId ?? null,
       email: c.email ?? null,
       nomeCliente: c.nomeCliente ?? null,
       provedor: a.id,
@@ -209,7 +249,7 @@ export async function criarCobranca(c: NovaCobranca, req?: Request) {
     },
   });
   if (c.negocioId) {
-    await registrarEvento({ negocioId: c.negocioId, agente: c.agenteNome ? "AGENTE" : "CHECKOUT", agenteNome: c.agenteNome, tipo: "COBRANCA", texto: `Link de pagamento: ${c.titulo} (${brl(c.valor)})` });
+    await registrarEvento({ negocioId: c.negocioId, agente: c.agenteNome ? "AGENTE" : "CHECKOUT", agenteNome: c.agenteNome, tipo: "COBRANCA", texto: `Link de pagamento: ${c.titulo} (${dinheiro(c.valor, moeda)}${tipo === "RECORRENTE" ? "/mês" : tipo === "PARCELADA" ? ` em até ${c.parcelas ?? 6}x` : ""})` });
   }
   return { ...cobranca, link: `${base}/pagar/${token}` };
 }
@@ -238,9 +278,10 @@ export async function confirmarPagamento(cobrancaId: string, como: "provedor" | 
   const c = await db.cobranca.findUniqueOrThrow({ where: { id: cobrancaId } });
   if (c.negocioId) {
     const n = await db.negocio.findUnique({ where: { id: c.negocioId }, select: { valorFechado: true } });
-    await registrarEvento({ negocioId: c.negocioId, agente: "CHECKOUT", tipo: "PAGAMENTO", texto: `Pagou ${brl(c.valor)} (${c.titulo})${como === "manual" ? " · confirmado à mão" : ""}` });
-    await moverEtapa(c.negocioId, "FECHADO", { agente: "CHECKOUT" }, { valorFechado: (n?.valorFechado ?? 0) + c.valor });
+    await registrarEvento({ negocioId: c.negocioId, agente: "CHECKOUT", tipo: "PAGAMENTO", texto: `Pagou ${dinheiro(c.valor, c.moeda)} (${c.titulo})${como === "manual" ? " · confirmado à mão" : ""}` });
+    // valorFechado é em R$: não soma US$ (o valor em US$ fica nesta cobrança e no evento acima).
+    await moverEtapa(c.negocioId, "FECHADO", { agente: "CHECKOUT" }, c.moeda === "BRL" ? { valorFechado: (n?.valorFechado ?? 0) + c.valor } : {});
   }
-  await enviarEmailAdmin(`Pagamento recebido: ${brl(c.valor)}`, `<p><b>${c.titulo}</b> foi pago${c.nomeCliente ? ` por ${c.nomeCliente}` : ""}${c.email ? ` (${c.email})` : ""}.</p>`).catch(() => null);
+  await enviarEmailAdmin(`Pagamento recebido: ${dinheiro(c.valor, c.moeda)}`, `<p><b>${c.titulo}</b> foi pago${c.nomeCliente ? ` por ${c.nomeCliente}` : ""}${c.email ? ` (${c.email})` : ""}.</p>`).catch(() => null);
   return true;
 }

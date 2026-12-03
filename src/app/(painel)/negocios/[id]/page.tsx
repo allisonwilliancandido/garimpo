@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { anotar, apagarNegocio, criarPrevia, editarNegocio, mudarEtapa, novaCobranca, statusPrevia } from "@/acoes/operacao";
+import { CamposCobranca } from "@/components/campos-cobranca";
 import { Confirmar, Copiar, Enviar, Form } from "@/components/cliente";
 import { Expansivel, Gaveta } from "@/components/gaveta";
 import { CamposPrevia } from "@/components/gerar-previa";
@@ -13,6 +14,7 @@ import { ativo, enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
 import { AGENTES, brl, ETAPAS, MOTIVOS, NOME_ETAPA, NOME_MOTIVO, ordemEtapa, type Etapa, type Motivo } from "@/lib/etapas";
 import { marcacoes, VARIAVEIS } from "@/lib/modelos";
+import { dinheiro } from "@/lib/planos";
 import { numeroLegivel } from "@/lib/telefone";
 
 export const metadata = { title: "Negócio" };
@@ -82,17 +84,10 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
               <Form acao={novaCobranca} fecharAoSalvar className="flex flex-col gap-4">
                 <input type="hidden" name="negocioId" value={n.id} />
                 <input type="hidden" name="nomeCliente" value={n.nome} />
-                <Campo rotulo="O que está cobrando">
-                  <input name="titulo" className="campo" placeholder="Site profissional + domínio" required />
+                <CamposCobranca />
+                <Campo rotulo="Vale por (dias)">
+                  <input name="validade" type="number" min={1} max={90} defaultValue={7} className="campo num" />
                 </Campo>
-                <div className="grid grid-cols-2 gap-3">
-                  <Campo rotulo="Valor (R$)">
-                    <input name="valor" className="campo num" inputMode="decimal" placeholder="497,00" required />
-                  </Campo>
-                  <Campo rotulo="Vale por (dias)">
-                    <input name="validade" type="number" min={1} max={90} defaultValue={7} className="campo num" />
-                  </Campo>
-                </div>
                 <Campo rotulo="E-mail do cliente" dica="Opcional.">
                   <input name="email" type="email" className="campo" />
                 </Campo>
@@ -293,7 +288,7 @@ export default async function Negocio({ params }: { params: Promise<{ id: string
                 {n.cobrancas.map((c) => (
                   <li key={c.id} className="flex items-center gap-3 px-5 py-3 text-[14px]">
                     <span className="min-w-0 flex-1 truncate">{c.titulo}</span>
-                    <span className="num">{brl(c.valor)}</span>
+                    <span className="num">{dinheiro(c.valor, c.moeda)}</span>
                     <span className={`selo ${c.status === "PAGA" ? "selo-ok" : c.status === "CANCELADA" ? "selo-erro" : "selo-alerta"}`}>{c.status.toLowerCase()}</span>
                     <Copiar texto={`${base}/pagar/${c.token}`} rotulo="Link" />
                   </li>

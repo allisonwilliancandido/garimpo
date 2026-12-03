@@ -7,7 +7,7 @@ import { PixMercadoPago } from "@/components/pix-mp";
 import { conferirPagamento } from "@/lib/checkout";
 import { configGeral } from "@/lib/config";
 import { db } from "@/lib/db";
-import { brl } from "@/lib/etapas";
+import { dinheiro } from "@/lib/planos";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Pagamento", robots: { index: false } };
@@ -35,7 +35,7 @@ export default async function Pagar({ params, searchParams }: { params: Promise<
             <p className="text-[13px] text-tinta-3">{c.nomeCliente ? `Para ${c.nomeCliente}` : "Pagamento"}</p>
             <h1 className="mt-1 text-[20px] font-semibold leading-snug">{c.titulo}</h1>
             {c.descricao && <p className="mt-1.5 whitespace-pre-line text-[14px] text-tinta-2">{c.descricao}</p>}
-            <p className="num mt-4 text-[34px] font-medium leading-none">{brl(c.valor)}</p>
+            <p className="num mt-4 text-[34px] font-medium leading-none">{dinheiro(c.valor, c.moeda)}{c.tipo === "RECORRENTE" ? <span className="text-[15px] text-tinta-3"> /mês</span> : null}</p>
           </div>
           <div className="px-5 py-5">
             {c.status === "PAGA" ? (

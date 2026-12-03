@@ -208,6 +208,13 @@ model Cobranca {
   descricao     String?
   /// Centavos.
   valor         Int
+  /// BRL | USD
+  moeda         String    @default("BRL")
+  /// AVULSA | RECORRENTE (assinatura mensal) | PARCELADA (cartão em N vezes)
+  tipo          String    @default("AVULSA")
+  parcelas      Int?
+  /// Plano da tabela (mensal, semestral_parcelado, semestral_a_vista, implantacao).
+  planoId       String?
   email         String?
   nomeCliente   String?
   /// mercadopago | stripe | asaas | pix_manual

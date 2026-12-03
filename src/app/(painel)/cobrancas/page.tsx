@@ -1,13 +1,14 @@
 import Link from "next/link";
 
 import { cancelarCobranca, marcarPaga, novaCobranca } from "@/acoes/operacao";
+import { CamposCobranca } from "@/components/campos-cobranca";
 import { Copiar, Enviar, Form } from "@/components/cliente";
 import { Gaveta } from "@/components/gaveta";
 import { Icone } from "@/components/icones";
 import { Avatar, Cabecalho, Campo, quando, Vazio } from "@/components/ui";
 import { ativo, enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
-import { brl } from "@/lib/etapas";
+import { dinheiro } from "@/lib/planos";
 
 export const metadata = { title: "Cobranças" };
 
@@ -25,10 +26,16 @@ export default async function Cobrancas() {
     db.cobranca.findMany({ orderBy: { criadoEm: "desc" }, take: 100, include: { negocio: { select: { id: true, nome: true } } } }),
     ativo("checkout"),
     enderecoPublico(),
-    db.cobranca.aggregate({ where: { status: "PAGA" }, _sum: { valor: true }, _count: { _all: true } }),
-    db.cobranca.aggregate({ where: { status: { in: ["ABERTA", "PENDENTE"] }, expiraEm: { gt: new Date() } }, _sum: { valor: true }, _count: { _all: true } }),
+    db.cobranca.groupBy({ by: ["moeda"], where: { status: "PAGA" }, _sum: { valor: true }, _count: { _all: true } }),
+    db.cobranca.groupBy({ by: ["moeda"], where: { status: { in: ["ABERTA", "PENDENTE"] }, expiraEm: { gt: new Date() } }, _sum: { valor: true }, _count: { _all: true } }),
   ]);
-  const conversao = lista.length ? Math.round((pagas._count._all / lista.length) * 100) : 0;
+  // R$ e US$ nunca se somam: um total por moeda.
+  const porMoeda = (g: typeof pagas) => {
+    const t = g.filter((x) => (x._sum.valor ?? 0) > 0).map((x) => dinheiro(x._sum.valor ?? 0, x.moeda));
+    return t.length ? t.join(" + ") : dinheiro(0, "BRL");
+  };
+  const contar = (g: typeof pagas) => g.reduce((n, x) => n + x._count._all, 0);
+  const conversao = lista.length ? Math.round((contar(pagas) / lista.length) * 100) : 0;
   return (
     <>
       <Cabecalho
@@ -39,25 +46,15 @@ export default async function Cobrancas() {
           checkout ? (
             <Gaveta rotulo="Novo link" titulo="Novo link de pagamento" descricao={`Sai pelo ${NOME_PROVEDOR[checkout.id]}.`}>
               <Form acao={novaCobranca} fecharAoSalvar className="flex flex-col gap-4">
-                <Campo rotulo="O que está cobrando">
-                  <input name="titulo" className="campo" placeholder="Site profissional + domínio" required />
+                <CamposCobranca />
+                <Campo rotulo="Vale por (dias)">
+                  <input name="validade" type="number" min={1} max={90} defaultValue={7} className="campo num" />
                 </Campo>
-                <div className="grid grid-cols-2 gap-3">
-                  <Campo rotulo="Valor (R$)">
-                    <input name="valor" className="campo num" inputMode="decimal" placeholder="497,00" required />
-                  </Campo>
-                  <Campo rotulo="Vale por (dias)">
-                    <input name="validade" type="number" min={1} max={90} defaultValue={7} className="campo num" />
-                  </Campo>
-                </div>
                 <Campo rotulo="Nome do cliente">
                   <input name="nomeCliente" className="campo" />
                 </Campo>
                 <Campo rotulo="E-mail do cliente" dica="O Pix do Mercado Pago pede e-mail; sem ele, a página pergunta.">
                   <input name="email" type="email" className="campo" />
-                </Campo>
-                <Campo rotulo="Descrição">
-                  <textarea name="descricao" rows={3} className="campo" />
                 </Campo>
                 <Enviar className="btn btn-acao btn-lg">Gerar link</Enviar>
               </Form>
@@ -73,13 +70,13 @@ export default async function Cobrancas() {
       <section className="escalonado mb-8 grid gap-4 sm:grid-cols-3">
         <div className="caixa hachura p-5">
           <p className="rotulo">Recebido</p>
-          <p className="num mt-2 text-[30px] font-medium leading-none text-ok">{brl(pagas._sum.valor ?? 0)}</p>
-          <p className="mt-2 text-[13px] text-tinta-3">{pagas._count._all} {pagas._count._all === 1 ? "pagamento" : "pagamentos"}</p>
+          <p className="num mt-2 text-[30px] font-medium leading-none text-ok">{porMoeda(pagas)}</p>
+          <p className="mt-2 text-[13px] text-tinta-3">{contar(pagas)} {contar(pagas) === 1 ? "pagamento" : "pagamentos"}</p>
         </div>
         <div className="caixa hachura p-5">
           <p className="rotulo">Em aberto</p>
-          <p className="num mt-2 text-[30px] font-medium leading-none">{brl(abertas._sum.valor ?? 0)}</p>
-          <p className="mt-2 text-[13px] text-tinta-3">{abertas._count._all} {abertas._count._all === 1 ? "link no ar" : "links no ar"}</p>
+          <p className="num mt-2 text-[30px] font-medium leading-none">{porMoeda(abertas)}</p>
+          <p className="mt-2 text-[13px] text-tinta-3">{contar(abertas)} {contar(abertas) === 1 ? "link no ar" : "links no ar"}</p>
         </div>
         <div className="caixa hachura p-5">
           <p className="rotulo">Viram pagamento</p>
@@ -103,7 +100,7 @@ export default async function Cobrancas() {
                   </p>
                 </div>
                 <span className={`selo ${st.cor}`}>{st.nome}</span>
-                <span className="num w-[110px] text-right text-[17px] font-medium">{brl(c.valor)}</span>
+                <span className="num w-[150px] text-right text-[17px] font-medium">{dinheiro(c.valor, c.moeda)}{c.tipo === "RECORRENTE" ? "/mês" : ""}</span>
                 <div className="flex items-center gap-1.5">
                   <Copiar texto={`${base}/pagar/${c.token}`} rotulo="Copiar link" />
                   {aberta && (

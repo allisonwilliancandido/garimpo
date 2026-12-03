@@ -23,7 +23,7 @@ export default async function VisaoGeral() {
     resumoIntegracoes(),
     db.negocio.findMany({ where: { etapa: "RESPONDEU", conversaPausada: false }, orderBy: { etapaEm: "desc" }, take: 4, select: { id: true, nome: true, cidade: true, etapaEm: true } }),
     db.negocio.findMany({ where: { etapa: "PREVIA_PRONTA" }, orderBy: { etapaEm: "asc" }, take: 4, select: { id: true, nome: true, cidade: true, etapaEm: true } }),
-    db.cobranca.aggregate({ where: { status: { in: ["ABERTA", "PENDENTE"] }, expiraEm: { gt: new Date() } }, _sum: { valor: true }, _count: { _all: true } }),
+    db.cobranca.aggregate({ where: { moeda: "BRL", status: { in: ["ABERTA", "PENDENTE"] }, expiraEm: { gt: new Date() } }, _sum: { valor: true }, _count: { _all: true } }),
     db.evento.findMany({ orderBy: { criadoEm: "desc" }, take: 10, include: { negocio: { select: { id: true, nome: true } } } }),
     db.negocio.count(),
   ]);
