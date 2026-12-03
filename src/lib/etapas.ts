@@ -36,3 +36,5 @@ export const AGENTES: Record<string, string> = {
 
 export const brl = (centavos: number | null | undefined) =>
   ((centavos ?? 0) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
+export { dinheiro } from "@/lib/planos";

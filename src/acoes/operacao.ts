@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import type { Resultado } from "@/components/cliente";
 import { confirmarPagamento, criarCobranca } from "@/lib/checkout";
+import { ehMoeda, itensDoPlano } from "@/lib/planos";
 import { salvarConversa } from "@/lib/config";
 import { EnvioBloqueado, enviarMensagem } from "@/lib/conversa";
 import { db } from "@/lib/db";
@@ -256,20 +257,31 @@ export async function statusPrevia(id: string, status: string) {
 
 export async function novaCobranca(_: Resultado, f: FormData): Promise<Resultado> {
   await exigirUsuario();
-  const valor = Math.round(Number(texto(f, "valor").replace(/\./g, "").replace(",", ".")) * 100);
-  const titulo = texto(f, "titulo");
-  if (!titulo) return { ok: false, mensagem: "Diga o que está sendo cobrado." };
-  if (!Number.isFinite(valor) || valor < 100) return { ok: false, mensagem: "Valor mínimo: R$ 1,00." };
+  const negocioId = texto(f, "negocioId") || null;
+  const email = texto(f, "email") || null;
+  const nomeCliente = texto(f, "nomeCliente") || null;
+  const validadeDias = Number(texto(f, "validade")) || 7;
+  const moedaForm = texto(f, "moeda") || "BRL";
+  if (!ehMoeda(moedaForm)) return { ok: false, mensagem: "Moeda inválida." };
+  const planoId = texto(f, "plano");
   try {
-    const c = await criarCobranca({
-      titulo,
-      valor,
-      descricao: texto(f, "descricao") || null,
-      email: texto(f, "email") || null,
-      nomeCliente: texto(f, "nomeCliente") || null,
-      negocioId: texto(f, "negocioId") || null,
-      validadeDias: Number(texto(f, "validade")) || 7,
-    });
+    // Plano da tabela: valor, tipo e parcelas vêm de lib/planos, nunca do formulário.
+    if (planoId) {
+      const itens = itensDoPlano(planoId, moedaForm, f.get("implantacao") === "on");
+      const links: string[] = [];
+      for (const it of itens) {
+        const c = await criarCobranca({ ...it, descricao: it.descricao, email, nomeCliente, negocioId, validadeDias });
+        links.push(c.link);
+      }
+      revalidatePath("/cobrancas");
+      if (negocioId) revalidatePath(`/negocios/${negocioId}`);
+      return { ok: true, mensagem: links.length > 1 ? `Links criados: ${links.join(" e ")}` : `Link criado: ${links[0]}`, dados: { link: links[0], links } };
+    }
+    const valor = Math.round(Number(texto(f, "valor").replace(/\./g, "").replace(",", ".")) * 100);
+    const titulo = texto(f, "titulo");
+    if (!titulo) return { ok: false, mensagem: "Diga o que está sendo cobrado." };
+    if (!Number.isFinite(valor) || valor < 100) return { ok: false, mensagem: "Valor mínimo: 1,00." };
+    const c = await criarCobranca({ titulo, valor, moeda: moedaForm, descricao: texto(f, "descricao") || null, email, nomeCliente, negocioId, validadeDias });
     revalidatePath("/cobrancas");
     if (c.negocioId) revalidatePath(`/negocios/${c.negocioId}`);
     return { ok: true, mensagem: `Link criado: ${c.link}`, dados: { link: c.link } };

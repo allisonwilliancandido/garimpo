@@ -67,7 +67,9 @@ export const ROTAS: RotaApi[] = [
   { area: "skills", metodo: "POST", caminho: "/api/v1/skills/importar", faz: "Importa todas as skills de um repositório do GitHub.", corpo: { repo: "https://github.com/dono/repo", token: "opcional, só para privado" } },
   // Cobranças
   { area: "cobrancas", metodo: "GET", caminho: "/api/v1/cobrancas", faz: "Lista cobranças.", consulta: { status: "ABERTA|PENDENTE|PAGA|CANCELADA", negocioId: "opcional" } },
-  { area: "cobrancas", metodo: "POST", caminho: "/api/v1/cobrancas", faz: "Cria um link de pagamento no checkout ligado. valor em centavos.", corpo: { titulo: "Site profissional", valor: 49700, negocioId: "…", email: "cliente@email.com", nomeCliente: "Renata Tavares", descricao: "…", validadeDias: 7 } },
+  { area: "cobrancas", metodo: "GET", caminho: "/api/v1/planos", faz: "Tabela de planos do CRM Fabra por moeda (centavos) e a implantação. Consulte antes de propor preço." },
+  { area: "cobrancas", metodo: "POST", caminho: "/api/v1/cobrancas", faz: "Cria link(s) de um plano da tabela: plano mensal|semestral_parcelado|semestral_a_vista, moeda BRL|USD, implantacao true|false (link separado). Mensal vira assinatura; parcelado só em BRL.", corpo: { plano: "semestral_a_vista", moeda: "BRL", implantacao: false, negocioId: "…", email: "cliente@email.com", nomeCliente: "Renata Tavares", validadeDias: 7 } },
+  { area: "cobrancas", metodo: "POST", caminho: "/api/v1/cobrancas", faz: "Cria um link de valor livre no checkout ligado. valor em centavos; moeda BRL (padrão) ou USD (Stripe).", corpo: { titulo: "Site profissional", valor: 49700, negocioId: "…", email: "cliente@email.com", nomeCliente: "Renata Tavares", descricao: "…", validadeDias: 7 } },
   { area: "cobrancas", metodo: "GET", caminho: "/api/v1/cobrancas/{id}", faz: "Uma cobrança (pergunta ao provedor se já foi paga)." },
   { area: "cobrancas", metodo: "PATCH", caminho: "/api/v1/cobrancas/{id}", faz: "Marca como paga (Pix direto) ou cancela.", corpo: { status: "PAGA|CANCELADA" } },
   // Conexões e sistema
