@@ -23,7 +23,7 @@ export async function semear() {
 }
 
 /**
- * Põe os modelos prontos (clínica, editorial, bento) uma vez só, inclusive em
+ * Põe os modelos prontos (clínica, editorial, bento e estética em espanhol) uma vez só, inclusive em
  * quem atualizou. Se a pessoa apagar um, ele não volta.
  */
 export async function garantirModelosProntos() {

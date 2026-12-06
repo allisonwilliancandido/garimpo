@@ -1,10 +1,15 @@
 /**
  * Números guardados só com dígitos e código do país (5511987654321).
  * Número brasileiro sem o 55 (10 ou 11 dígitos) ganha o 55.
+ * Celular paraguaio no formato nacional (0981 123 456) ganha o 595.
  */
 export function normalizarNumero(raw: string | null | undefined): string | null {
-  let d = (raw ?? "").replace(/\D/g, "").replace(/^0+/, "");
-  if (/^\d{10,11}$/.test(d)) d = `55${d}`;
+  const bruto = (raw ?? "").replace(/\D/g, "");
+  let d = bruto.replace(/^0+/, "");
+  // Celular do Paraguai no formato nacional: 0 + 9 dígitos (0981 123 456, 0971..., 0961...).
+  // Exige o 0 na frente para não confundir com celular brasileiro sem DDD (99876-5432).
+  if (/^09[6-9]\d{7}$/.test(bruto)) d = `595${d}`;
+  else if (/^\d{10,11}$/.test(d)) d = `55${d}`;
   return /^\d{11,15}$/.test(d) ? d : null;
 }
 
