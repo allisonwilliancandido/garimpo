@@ -1,0 +1,24 @@
+# Sistema (Next.js) para produção com Postgres.
+# No build não há acesso ao banco: só gera o cliente Prisma (Postgres) e compila.
+# As tabelas são aplicadas na subida do container (db push é idempotente).
+FROM node:22-bookworm-slim AS base
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
+
+FROM base AS build
+COPY package.json package-lock.json ./
+COPY prisma ./prisma
+COPY prisma.config.ts ./
+COPY scripts ./scripts
+RUN npm ci
+COPY . .
+# URL fictícia: só define o provedor (postgresql) para gerar o cliente certo.
+ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
+RUN node scripts/db.mjs --gerar && npx next build
+
+FROM node:22-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=build /app ./
+EXPOSE 3000
+CMD ["sh", "-c", "node scripts/db.mjs && npx next start -p 3000"]

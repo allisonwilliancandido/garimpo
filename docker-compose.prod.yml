@@ -1,0 +1,115 @@
+###############################################################################
+# Garimpo — Docker Compose de produção (/var/www/garimpo)
+# Domínio: garimpo.fabrasoftware.com.br
+# SSL e proxy reverso: Traefik já existente no servidor (rede network_public).
+# Banco: Postgres do servidor (host "postgres" na rede infra-base_infra-network).
+# O docker-compose.yml desta pasta é o de uso local (SQLite).
+#
+# O arquivo .env (na mesma pasta, só no servidor) precisa de:
+#   DATABASE_URL, APP_SECRET, APP_URL, RASTRO_TOKEN, WHATSAPP_TOKEN, VOZ_TOKEN
+###############################################################################
+name: garimpo
+
+services:
+    sistema:
+        build:
+            context: .
+            dockerfile: Dockerfile.prod
+        image: garimpo-sistema
+        container_name: garimpo-sistema
+        restart: always
+        env_file: .env
+        environment:
+            TZ: America/Sao_Paulo
+            RASTRO_URL: http://rastro:4310
+            WHATSAPP_URL: http://whatsapp:4320
+            VOZ_URL: http://voz:4330
+        networks:
+            - garimpo-network
+            - infra-base_infra-network
+            - network_public
+        expose:
+            - "3000"
+        healthcheck:
+            test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/').then(()=>process.exit(0),()=>process.exit(1))\""]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 90s
+        labels:
+            - "garimpo.autoheal=true"
+            - "traefik.enable=true"
+            - "traefik.docker.network=network_public"
+            - "traefik.http.routers.garimpo.rule=Host(`garimpo.fabrasoftware.com.br`)"
+            - "traefik.http.routers.garimpo.entrypoints=websecure"
+            - "traefik.http.routers.garimpo.tls=true"
+            - "traefik.http.routers.garimpo.tls.certresolver=letsencryptresolver"
+            - "traefik.http.services.garimpo.loadbalancer.server.port=3000"
+
+    rastro:
+        build: ./servicos/rastro
+        image: garimpo-rastro
+        container_name: garimpo-rastro
+        restart: always
+        shm_size: "1gb"
+        environment:
+            TZ: America/Sao_Paulo
+            RASTRO_TOKEN: ${RASTRO_TOKEN:?Defina RASTRO_TOKEN no .env}
+        networks:
+            - garimpo-network
+        volumes:
+            - garimpo-rastro:/app/.local
+
+    whatsapp:
+        build: ./servicos/whatsapp
+        image: garimpo-whatsapp
+        container_name: garimpo-whatsapp
+        restart: always
+        environment:
+            TZ: America/Sao_Paulo
+            WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:?Defina WHATSAPP_TOKEN no .env}
+            APP_URL: http://sistema:3000
+        networks:
+            - garimpo-network
+        volumes:
+            - garimpo-sessao:/app/.sessao
+
+    voz:
+        build: ./servicos/voz
+        image: garimpo-voz
+        container_name: garimpo-voz
+        restart: always
+        environment:
+            TZ: America/Sao_Paulo
+            VOZ_TOKEN: ${VOZ_TOKEN:?Defina VOZ_TOKEN no .env}
+        networks:
+            - garimpo-network
+        volumes:
+            - garimpo-vozes:/app/.vozes
+
+    # Reinicia os containers deste projeto marcados como "unhealthy"
+    autoheal:
+        image: willfarrell/autoheal:latest
+        container_name: garimpo-autoheal
+        restart: always
+        environment:
+            - AUTOHEAL_CONTAINER_LABEL=garimpo.autoheal
+            - AUTOHEAL_INTERVAL=30
+            - AUTOHEAL_START_PERIOD=60
+        volumes:
+            - /var/run/docker.sock:/var/run/docker.sock
+        networks:
+            - garimpo-network
+
+volumes:
+    garimpo-rastro:
+    garimpo-sessao:
+    garimpo-vozes:
+
+networks:
+    garimpo-network:
+        driver: bridge
+    infra-base_infra-network:
+        external: true
+    network_public:
+        external: true

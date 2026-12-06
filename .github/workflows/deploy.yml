@@ -1,0 +1,43 @@
+name: Deploy em produção
+
+# Publica a main em garimpo.fabrasoftware.com.br a cada push (merge de PR).
+# Também pode ser disparado à mão em Actions → Deploy em produção → Run workflow.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Um deploy por vez; um novo push espera o anterior terminar.
+concurrency:
+  group: deploy-producao
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Preparar SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      # A chave só executa o script de deploy do servidor (command= no authorized_keys).
+      - name: Deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes root@"$DEPLOY_HOST" deploy
+
+      - name: Conferir o site
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://garimpo.fabrasoftware.com.br/)
+          echo "HTTP $code"
+          [ "$code" = 200 ] || [ "$code" = 307 ]
