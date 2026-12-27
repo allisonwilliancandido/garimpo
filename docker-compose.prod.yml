@@ -28,6 +28,9 @@ services:
             - garimpo-network
             - infra-base_infra-network
             - network_public
+        volumes:
+            # Áudios, fotos e documentos das conversas: sem isto somem a cada deploy.
+            - garimpo-dados:/app/dados
         expose:
             - "3000"
         healthcheck:
@@ -102,6 +105,7 @@ services:
             - garimpo-network
 
 volumes:
+    garimpo-dados:
     garimpo-rastro:
     garimpo-sessao:
     garimpo-vozes:
