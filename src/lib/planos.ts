@@ -76,13 +76,6 @@ export const PLANOS: Plano[] = [
 
 export const planoPorId = (id: string) => PLANOS.find((p) => p.id === id) ?? null;
 
-/** "R$ 1.400,00" / "US$ 1,400.00". */
-export function dinheiro(centavos: number | null | undefined, moeda: string = "BRL") {
-  const usd = moeda === "USD";
-  const n = ((centavos ?? 0) / 100).toLocaleString(usd ? "en-US" : "pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return `${usd ? "US$" : "R$"} ${n}`;
-}
-
 export type ItemCobranca = {
   titulo: string;
   valor: number;
