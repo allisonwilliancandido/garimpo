@@ -10,7 +10,7 @@ import { codigoDoGrupo, GRUPOS_AQUECIMENTO, passoDoGrupo, TAREFAS } from "@/lib/
 import { marcarPassoAquecimento, salvarTrava, type IdTrava, type Travas } from "@/lib/travas";
 import { whatsapp, WhatsappIndisponivel } from "@/lib/whatsapp";
 
-const IDS: IdTrava[] = ["aquecimento", "pausa", "modoTeste", "limiteDia", "espacamento", "horario", "iaPorConversa", "iaPorDia", "iaAtraso", "teto"];
+const IDS: IdTrava[] = ["aquecimento", "pausa", "modoTeste", "limiteDia", "espacamento", "horario", "iaPorConversa", "iaPorDia", "iaAtraso", "teto", "raioxManual", "perfisPorDia", "analisesPorDia"];
 
 export async function ligarTrava(id: IdTrava, ligado: boolean) {
   await exigirUsuario();
@@ -51,7 +51,7 @@ export async function ajustarTrava(id: IdTrava, _: Resultado, f: FormData): Prom
   const n = (k: string) => Number(String(f.get(k) ?? "").replace(",", "."));
   const dados: Record<string, unknown> = {};
   if (id === "modoTeste") dados.numeros = String(f.get("numeros") ?? "").split(/[\s,;]+/).filter(Boolean);
-  if (id === "limiteDia" || id === "iaPorConversa" || id === "iaPorDia") dados.valor = n("valor");
+  if (id === "limiteDia" || id === "iaPorConversa" || id === "iaPorDia" || id === "perfisPorDia" || id === "analisesPorDia") dados.valor = n("valor");
   if (id === "espacamento" || id === "iaAtraso") Object.assign(dados, { minSeg: n("minSeg"), maxSeg: n("maxSeg") });
   if (id === "horario") Object.assign(dados, { inicio: String(f.get("inicio")), fim: String(f.get("fim")), dias: f.getAll("dias").map(Number) });
   if (id === "aquecimento") dados.inicio = String(f.get("inicio") ?? "");

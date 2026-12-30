@@ -9,6 +9,7 @@ import { blake3Hex } from "@/lib/blake3";
 import { enderecoPublico, integracao } from "@/lib/config";
 import { db } from "@/lib/db";
 import { paginaSimples } from "@/lib/html-seguro";
+import { lerMidia } from "@/lib/midia";
 import { renderizarPrevia } from "@/lib/previas";
 import { comRastreio, scriptRastreio } from "@/lib/rastreamento";
 
@@ -137,7 +138,14 @@ async function arquivosDaPagina(html: string): Promise<Arquivo[]> {
       return conteudo ? [{ caminho: c, conteudo, tipo: TIPO[c.split(".").pop()!.toLowerCase()] }] : [];
     }),
   );
-  return lidos.flat();
+  // Logo e fotos do lead: no mesmo caminho em que o painel serve, então o HTML não muda.
+  const dele = await Promise.all(
+    [...new Set([...html.matchAll(/\/(p\/[a-z0-9-]+\/midia\/[a-z0-9]+-[a-f0-9]{12}\.(?:jpg|png|webp))/g)].map((m) => m[1]))].map(async (c): Promise<Arquivo[]> => {
+      const m = await lerMidia(c.split("/").pop()!);
+      return m ? [{ caminho: c, conteudo: m.dados, tipo: m.mime }] : [];
+    }),
+  );
+  return [...lidos.flat(), ...dele.flat()];
 }
 
 /** Publica (ou republica) uma prévia no Cloudflare Pages e guarda o endereço. */

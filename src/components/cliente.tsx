@@ -126,7 +126,8 @@ export function Atualizar({ segundos = 5 }: { segundos?: number }) {
   const router = useRouter();
   useEffect(() => {
     const t = setInterval(() => {
-      if (document.visibilityState === "visible") router.refresh();
+      // Gaveta aberta: você pode estar escrevendo, e atualizar a página apagaria.
+      if (document.visibilityState === "visible" && !document.querySelector('[role="dialog"]')) router.refresh();
     }, segundos * 1000);
     return () => clearInterval(t);
   }, [router, segundos]);

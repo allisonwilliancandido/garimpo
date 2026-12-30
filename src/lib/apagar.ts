@@ -3,7 +3,8 @@ import "server-only";
 
 import { tirarPreviaDoAr } from "@/lib/cloudflare-pages";
 import { db } from "@/lib/db";
-import { apagarMidia } from "@/lib/midia";
+import { lerFotos } from "@/lib/dossie/campos";
+import { apagarMidia, imagensDaPagina } from "@/lib/midia";
 import { naoChamar } from "@/lib/nao-chamar";
 import { SLUG_MISTURA } from "@/lib/previas";
 import { SLUG_VITRINE } from "@/lib/produtos";
@@ -11,15 +12,15 @@ import { SLUG_VITRINE } from "@/lib/produtos";
 /** Apagar passa por aqui, do painel ou da API: o que depende do registro sai junto ou impede. */
 
 export async function apagarNegocio(id: string): Promise<boolean> {
-  const n = await db.negocio.findUnique({ where: { id }, select: { whatsapp: true, whatsappJid: true, conversaPausada: true, previas: { where: { linkPublico: { not: null } }, select: { id: true } } } });
+  const n = await db.negocio.findUnique({ where: { id }, select: { whatsapp: true, whatsappJid: true, conversaPausada: true, dossie: { select: { logo: true, fotos: true } }, previas: { select: { id: true, linkPublico: true, html: true } } } });
   if (!n) return false;
   // Quem já tinha pedido para parar antes de existir a lista também entra nela.
   if (n.conversaPausada && (await db.evento.count({ where: { negocioId: id, tipo: "NOTA", OR: comecos("Pediu para não receber").map((p) => ({ texto: { startsWith: p } })) } }))) await naoChamar(n.whatsapp);
-  for (const p of n.previas) await tirarPreviaDoAr(p.id).catch((e) => console.error("[apagar] página no Cloudflare:", e instanceof Error ? e.message : e));
+  for (const p of n.previas.filter((x) => x.linkPublico)) await tirarPreviaDoAr(p.id).catch((e) => console.error("[apagar] página no Cloudflare:", e instanceof Error ? e.message : e));
   const audios = await db.evento.findMany({ where: { negocioId: id, midiaArquivo: { not: null } }, select: { midiaArquivo: true } });
   // Achado.negocioId fica: é ele que impede o piloto de chamar de novo quem você já tirou.
   await db.$transaction([db.tarefa.deleteMany({ where: { negocioId: id } }), db.passoPiloto.deleteMany({ where: { negocioId: id } }), db.negocio.delete({ where: { id } })]);
-  await Promise.all(audios.map((a) => apagarMidia(a.midiaArquivo!)));
+  await Promise.all([...audios.map((a) => a.midiaArquivo!), ...(n.dossie?.logo ? [n.dossie.logo] : []), ...lerFotos(n.dossie?.fotos), ...new Set(n.previas.flatMap((p) => imagensDaPagina(p.html)))].map(apagarMidia));
   if (n.whatsappJid) await db.ligacao.deleteMany({ where: { jid: n.whatsappJid } });
   await apagarPerfil(n.whatsappJid);
   return true;

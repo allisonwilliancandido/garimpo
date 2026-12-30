@@ -33,6 +33,7 @@ export class RastroErro extends Error {
     readonly motivo: string,
     mensagem: string,
     readonly status = 502,
+    readonly tenteEmSegundos: number | null = null,
   ) {
     super(mensagem);
   }
@@ -43,6 +44,11 @@ const EXPLICA: Record<string, string> = {
   get acao_manual() { return tr("O Google Maps pediu uma ação manual na janela do Rastro."); },
   get limite_por_hora() { return tr("Limite de buscas por hora do Rastro atingido. Espere um pouco."); },
   get timeout() { return tr("A busca demorou demais. Tente de novo."); },
+  get instagram_parado() { return tr("O Instagram pediu login, então o Rastro parou de ler perfis por um tempo."); },
+  get pediu_login() { return tr("O Instagram pediu login para mostrar este perfil."); },
+  get nao_existe() { return tr("Este perfil do Instagram não existe ou saiu do ar."); },
+  get sem_dados() { return tr("O Instagram abriu, mas não mostrou os dados do perfil."); },
+  get rota_inexistente() { return tr("O Rastro está numa versão antiga e ainda não lê o Instagram. Atualize e reinicie ele."); },
   get nao_autorizado() { return tr("Token do Rastro errado. Confira em Conexões → Rastro."); },
 };
 
@@ -64,7 +70,7 @@ function comCoordenadas(lugares: Lugar[]): Lugar[] {
 
 // ------------------------------------------------------------ Provedor 1: Rastro (Chromium local/VPS)
 
-async function chamarChromium(caminho: string, corpo: unknown, valores: Record<string, unknown>): Promise<{ lugares: Lugar[]; parcial: boolean }> {
+async function pedirAoRastro<T>(caminho: string, corpo: unknown, valores: Record<string, unknown>): Promise<T> {
   const base = String(valores.url || process.env.RASTRO_URL || "").replace(/\/+$/, "");
   const token = String(valores.token || process.env.RASTRO_TOKEN || "");
   if (!base) throw new RastroErro("sem_configuracao", tr("O Rastro não está configurado. Ligue em Conexões → Rastro."), 503);
@@ -80,12 +86,43 @@ async function chamarChromium(caminho: string, corpo: unknown, valores: Record<s
   } catch {
     throw new RastroErro("fora_do_ar", tr("O Rastro não respondeu em {0}. Ele está rodando? (npm run tudo, ou npm start em servicos/rastro)", base), 503);
   }
-  const dados = (await r.json().catch(() => ({}))) as { lugares?: Lugar[]; parcial?: boolean; motivo?: string; detalhe?: string };
+  const dados = (await r.json().catch(() => ({}))) as T & { motivo?: string; detalhe?: string; tenteEmSegundos?: number };
   if (!r.ok) {
     const motivo = dados.motivo ?? `http_${r.status}`;
-    throw new RastroErro(motivo, EXPLICA[motivo] ?? dados.detalhe ?? tr("O Rastro respondeu {0}.", r.status), r.status === 429 ? 429 : 502);
+    throw new RastroErro(motivo, EXPLICA[motivo] ?? dados.detalhe ?? tr("O Rastro respondeu {0}.", r.status), r.status === 429 ? 429 : 502, dados.tenteEmSegundos ?? null);
   }
+  return dados;
+}
+
+async function chamarChromium(caminho: string, corpo: unknown, valores: Record<string, unknown>): Promise<{ lugares: Lugar[]; parcial: boolean }> {
+  const dados = await pedirAoRastro<{ lugares?: Lugar[]; parcial?: boolean }>(caminho, corpo, valores);
   return { lugares: comCoordenadas(dados.lugares ?? []), parcial: !!dados.parcial };
+}
+
+export type PerfilDoRastro = { perfil: string; nome: string | null; bio: string | null; texto: string; link: string | null; seguidores: string | null; privado: boolean; avatar: string | null; fotos: { base64: string; legenda: string }[]; legendas: string[] };
+
+/** Um perfil público do Instagram, sem login, no ritmo do Rastro. null = o Rastro não está ligado. */
+export async function lerPerfilPublico(perfil: string, idioma: Idioma): Promise<PerfilDoRastro | null> {
+  const fonte = (await fontesLigadas()).find((f) => f.id === "rastro");
+  if (!fonte) return null;
+  return (await pedirAoRastro<{ perfil: PerfilDoRastro }>("/perfil", { perfil: perfil.replace(/^@/, ""), idioma }, fonte.valores)).perfil;
+}
+
+export type ResultadoWeb = { titulo: string; link: string; trecho: string };
+/** Busca comum no Google pelo Serper, para achar o Instagram do negócio. null = Serper desligado. */
+export async function buscarNaWeb(consulta: string, pais: Pais): Promise<ResultadoWeb[] | null> {
+  const chave = String((await fontesLigadas()).find((f) => f.id === "serper")?.valores.apiKey ?? "");
+  if (!chave) return null;
+  const r = await fetch("https://google.serper.dev/search", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": chave },
+    body: JSON.stringify({ q: consulta, gl: pais.toLowerCase(), hl: idiomaDoPais(pais).toLowerCase(), num: 10 }),
+    signal: AbortSignal.timeout(20_000),
+    cache: "no-store",
+  });
+  if (!r.ok) throw new RastroErro("serper_erro", tr("Serper respondeu {0}.", r.status), r.status === 429 ? 429 : 502);
+  const d = (await r.json().catch(() => ({}))) as { organic?: { title?: string; link?: string; snippet?: string }[] };
+  return (d.organic ?? []).filter((x) => x.link).map((x) => ({ titulo: x.title ?? "", link: x.link!, trecho: x.snippet ?? "" }));
 }
 
 // ------------------------------------------------------------ Provedor 2: Google Places API (New)

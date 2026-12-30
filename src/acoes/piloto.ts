@@ -25,6 +25,7 @@ export async function salvarPiloto(_: Resultado, f: FormData): Promise<Resultado
     porDia: Math.round(numero(f.get("porDia"), 1, 20, 5)),
     notaMin: numero(f.get("notaMin"), 0, 5, 0),
     semSite: f.get("semSite") === "on",
+    esperarDossie: f.get("esperarDossie") === "on",
     modeloId: String(f.get("modeloId") ?? "") || null,
     produtoId: String(f.get("produtoId") ?? "") || null,
     aberturas: [...new Set(textos("abertura").filter(Boolean))].slice(0, 5),

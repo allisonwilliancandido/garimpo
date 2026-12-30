@@ -6,9 +6,11 @@ import "server-only";
 import { aleatorio } from "@/lib/cripto";
 import { configGeral, enderecoPublico } from "@/lib/config";
 import { db } from "@/lib/db";
+import { lerAnalise, lerCampos, lerCores, lerFotos } from "@/lib/dossie/campos";
+import { imagensDaPagina, urlNaPagina } from "@/lib/midia";
 import { aplicarTrocas, preencher, valoresDoNegocio, type Troca } from "@/lib/modelos";
 import { montarVitrine } from "@/lib/vitrine";
-import { EXEMPLOS_RAMO, lerReceita, montar, ramoDe, sortear, type Receita } from "@/lib/mistura";
+import { EXEMPLOS_RAMO, lerReceita, montar, ramoDe, sortear, type Marca, type Receita } from "@/lib/mistura";
 import { avancarEtapa, registrarEvento, type Autor } from "@/lib/negocios";
 
 const slugDe = (nome: string) =>
@@ -25,29 +27,53 @@ export const SLUG_MISTURA = "misturado";
 const semente = () => Math.floor(Math.random() * 2 ** 31);
 
 /** Uma página só deste negócio, no ramo dele. Compara com as últimas para o topo e a cor não repetirem em seguida. */
-async function misturarPara(n: { nome: string; categoria: string | null }, evitar: string[] = []) {
+async function misturarPara(n: { id: string; nome: string; categoria: string | null }, slug: string, evitar: string[] = []) {
   const ramo = ramoDe(n.categoria, n.nome).id;
+  const marca = await marcaDe(n.id, slug);
+  // Com as fotos dele, o topo sempre mostra uma; a tira só entra com três ou mais, para não ter buraco.
+  const topos = marca?.fotos.length ? ["dividido", "moldura", "foto", ...(marca.fotos.length > 2 ? ["centro"] : [])] : null;
   const ultimas = (await db.previa.findMany({ where: { html: { not: null } }, orderBy: { criadoEm: "desc" }, take: 3, select: { html: true } })).map((p) => assinatura(p.html!));
   const usadas = new Set([...ultimas, ...evitar.map(assinatura)]);
   let html = "";
   for (let i = 0; i < 12; i++) {
-    html = montar(sortear(ramo, semente()));
+    const receita = sortear(ramo, semente());
+    if (topos) receita.tipos.topo = topos[semente() % topos.length];
+    html = montar(receita, marca);
     if (!usadas.has(assinatura(html))) break;
   }
   return html;
+}
+/** A marca do raio-x, pronta para a página. Sem nada que sirva: null, e a página sai genérica. */
+async function marcaDe(negocioId: string, slug: string): Promise<Marca | null> {
+  const d = await db.dossie.findUnique({ where: { negocioId } });
+  if (!d) return null;
+  const campos = lerCampos(d.campos);
+  const pagina = lerAnalise(d.analise).pagina;
+  const doRamo = new Map((pagina?.servicos ?? []).map(([t, x]) => [t.toLowerCase(), x]));
+  const servicos = (campos.servicos?.valor ?? "").split("\n").map((l) => l.replace(/^[\s•*–-]+/, "").trim()).filter(Boolean).slice(0, 8).map((l): [string, string] => {
+    const [, t, x] = l.match(/^([^:]{2,80}):\s*(.+)$/) ?? [];
+    return t ? [t.trim(), x.slice(0, 200)] : [l.slice(0, 80), doRamo.get(l.toLowerCase()) ?? ""];
+  });
+  // O que você escreveu vale mais que o texto da IA. Bio crua do Instagram (emoji, arroba, link) não vira texto de página.
+  const sobre = campos.sobre?.origem === "voce" ? campos.sobre.valor.slice(0, 420) : (pagina?.sobre ?? "");
+  const marca: Marca = { cores: lerCores(campos.cores?.valor), logo: d.logo ? urlNaPagina(slug, d.logo) : null, fotos: lerFotos(d.fotos).map((f) => urlNaPagina(slug, f)), chamada: pagina?.chamada ?? "", sobre, servicos };
+  return marca.cores.length || marca.logo || marca.fotos.length || marca.chamada || marca.sobre || marca.servicos.length > 1 ? marca : null;
 }
 /** Topo + cor de fundo: é o que faz duas páginas parecerem a mesma. */
 const assinatura = (html: string) => `${html.match(/class="topo ([\w-]+)/)?.[1]}|${html.match(/--bg:(#\w+)/)?.[1]}`;
 
 /** "Gerar outra": troca a mistura de uma prévia que ninguém recebeu ainda. */
 export async function remisturarPrevia(id: string) {
-  const p = await db.previa.findUnique({ where: { id }, include: { modelo: { select: { slug: true } }, negocio: { select: { nome: true, categoria: true } }, _count: { select: { eventos: true } } } });
+  const p = await db.previa.findUnique({ where: { id }, include: { modelo: { select: { slug: true } }, negocio: { select: { id: true, nome: true, categoria: true } }, _count: { select: { eventos: true } } } });
   if (!p?.html) throw new Error(tr("Esta prévia usa um modelo fixo."));
   if (p.status !== "RASCUNHO" || p.visitas || p._count.eventos || p.publicadaEm) throw new Error(tr("Esta já foi enviada, aberta ou publicada. Gere uma nova, para não mudar o que o cliente viu."));
   let html = p.html;
   if (p.modelo.slug === "vitrine") while (html === p.html) html = montarVitrine(semente());
-  else html = await misturarPara(p.negocio, [p.html]);
+  else html = await misturarPara(p.negocio, p.slug, [p.html]);
   await db.previa.update({ where: { id }, data: { html } });
+  // Foto que você tirou do raio-x e só esta página ainda segurava.
+  const { apagarSeLivre } = await import("@/lib/dossie");
+  for (const f of new Set(imagensDaPagina(p.html))) await apagarSeLivre(f);
   return p.negocioId;
 }
 
@@ -90,7 +116,7 @@ export async function gerarPrevia(negocioId: string, modeloEscolhido: string | n
       negocioId: n.id,
       valores: JSON.stringify(valores ?? {}),
       produtoId: produto?.id ?? null,
-      ...(m.slug === SLUG_MISTURA ? { html: await misturarPara(n) } : m.slug === "vitrine" ? { html: montarVitrine(semente()) } : {}),
+      ...(m.slug === SLUG_MISTURA ? { html: await misturarPara(n, slug) } : m.slug === "vitrine" ? { html: montarVitrine(semente()) } : {}),
       expiraEm: new Date(Date.now() + Math.max(1, geral.validadePreviaDias) * 86_400_000),
     },
   });

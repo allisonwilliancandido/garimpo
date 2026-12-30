@@ -9,6 +9,7 @@ import { QuadroVersao } from "@/components/comeco";
 import { FundoGarimpo } from "@/components/fundo-garimpo";
 import { Menu, type ItemMenu, type ModuloMenu } from "@/components/menu";
 import { configGeral, resumoIntegracoes } from "@/lib/config";
+import { quantosPedemDados } from "@/lib/dossie";
 import { esperandoResposta } from "@/lib/esperando";
 import { faltaVerNovidade, lerComeco } from "@/lib/comeco";
 import { NOVIDADES } from "@/lib/novidades";
@@ -35,14 +36,15 @@ export default async function LayoutPainel({ children }: { children: React.React
       </div>
     );
   }
-  const [geral, resumo, naoLidas, foco] = await Promise.all([
+  const [geral, resumo, naoLidas, foco, semDados] = await Promise.all([
     configGeral(),
     resumoIntegracoes(),
     esperandoResposta(),
     produtoEmFoco(),
+    quantosPedemDados(),
   ]);
   // De cima para baixo é o caminho da venda: achar, mostrar, vender. Embaixo, o que sustenta.
-  const inicio: ItemMenu[] = [{ href: "/", nome: tr("Hoje"), icone: "sol" }];
+  const inicio: ItemMenu[] = [{ href: "/", nome: tr("Hoje"), conta: semDados, icone: "sol" }];
   const modulos: ModuloMenu[] = [
     { nome: tr("Achar"), icone: "rastro", itens: [
       { href: "/rastro", nome: "Rastro", icone: "busca" },

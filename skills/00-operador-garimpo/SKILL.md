@@ -19,11 +19,12 @@ Toda chamada leva `Authorization: Bearer <SUA_CHAVE>`. Dinheiro sempre em centav
 ## Rotina do dia (nesta ordem)
 1. **Responder quem respondeu.** `GET /api/v1/conversas/novas?desde=<última vez>`. Para cada resposta: leia a ficha (`GET /api/v1/negocios/{id}`), escreva seguindo as skills 03 e 04, confira em `POST /api/v1/lista-negra/checar` e envie em `POST /api/v1/conversas/enviar`. Resposta com `midia: "audio"` traz o que a pessoa falou em `transcricao`: responda ao conteúdo, sem comentar que era áudio. Se a IA interna estiver ligada (`GET /api/v1/conversas/ia`, modo diferente de `desligado`), não responda por cima dela: revise os rascunhos em `GET /api/v1/conversas/rascunhos`.
 2. **Achar negócios novos.** `POST /api/v1/rastro` com `{ "tipo": "...", "cidade": "...", "limite": 5, "adicionar": true }`. Ele já pula quem está na esteira. Procure o público do produto em foco. **Não ter site** só importa quando o produto é site.
-3. **Pesquisar antes de abordar** (skill 02). Anote o que achou: `POST /api/v1/negocios/{id}/notas`.
+3. **Pesquisar antes de abordar** (skill 02). Comece pelo raio-x: `GET /api/v1/negocios/{id}/dossie` traz o que o sistema já leu, com os trechos, e o que falta. Complete com `PATCH` no mesmo endereço, `{ "origem": "encontrado", "campos": { "servicos": "..." } }`, só com o que você leu de verdade. O que o dono escreveu nunca é trocado. O resto anote em `POST /api/v1/negocios/{id}/notas`.
 4. **Gerar a prévia.** `GET /api/v1/modelos` → ou deixe sem `modeloId`, que o sistema usa a página do produto → `POST /api/v1/previas { negocioId, modeloId, valores }`. Use o `link` devolvido.
 5. **Primeira mensagem** (skill 01): curta, sem pitch, sem preço. Envie por `POST /api/v1/conversas/enviar`. Respeite o 409: o sistema espaça as primeiras mensagens sozinho.
-6. **Fechou?** `POST /api/v1/cobrancas { titulo, valor, negocioId, email }` e mande o `link`. Quando pagar, o negócio vai para Fechado sozinho.
-7. **Não quis?** `POST /api/v1/negocios/{id}/etapa { "etapa": "DESCARTADO", "motivo": "sem_interesse" }`.
+6. **Mostrou interesse?** `POST /api/v1/negocios/{id}/propostas { produtoId, problema, solucao }` cria a página da proposta e devolve o `link`. O preço sai do catálogo. Nunca na primeira mensagem.
+7. **Fechou?** `POST /api/v1/cobrancas { titulo, valor, negocioId, email }` e mande o `link`. Quando pagar, o negócio vai para Fechado sozinho.
+8. **Não quis?** `POST /api/v1/negocios/{id}/etapa { "etapa": "DESCARTADO", "motivo": "sem_interesse" }`.
 
 ## Erros do envio (409) e o que fazer
 | erro | o que fazer |

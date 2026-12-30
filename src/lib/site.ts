@@ -50,3 +50,33 @@ export function classificarSite(site: string | null | undefined): ClassificacaoS
 export function temSiteProprio(site: string | null | undefined): boolean {
   return classificarSite(site).tipo === "proprio";
 }
+
+/** Caminhos do Instagram que não são perfil. */
+const NAO_E_PERFIL = /^(p|reel|reels|tv|stories|explore|accounts|direct|share|s|about|legal|developer|popular)$/i;
+
+/** "@perfil" a partir de um link, "@perfil" ou "perfil". Link de post, ou outra coisa: null. */
+export function perfilInstagram(bruto: string | null | undefined): string | null {
+  const limpo = (bruto ?? "").trim();
+  const arroba = /^@?([a-z0-9._]{1,30})$/i.exec(limpo);
+  // "loja.com" sem arroba é mais provável que seja um site.
+  if (arroba && (limpo.startsWith("@") || !/\.(com|br|net|org)$/i.test(arroba[1]))) return `@${arroba[1].toLowerCase()}`;
+  const u = normalizarUrl(limpo);
+  if (!u || !/(^|\.)instagram\.com$/i.test(u.hostname)) return null;
+  const nome = u.pathname.split("/")[1] ?? "";
+  return /^[a-z0-9._]{1,30}$/i.test(nome) && !NAO_E_PERFIL.test(nome) ? `@${nome.toLowerCase()}` : null;
+}
+
+export const linkInstagram = (perfil: string | null | undefined) => {
+  const p = perfilInstagram(perfil);
+  return p ? `https://www.instagram.com/${p.slice(1)}/` : null;
+};
+
+/** O Maps às vezes traz o Instagram no lugar do site: cada um vai para o seu campo. */
+export function separarInstagram(site: string | null | undefined, instagram: string | null | undefined): { site: string | null; instagram: string | null } {
+  const dito = instagram?.trim() || null;
+  const informado = perfilInstagram(dito) ?? dito;
+  const social = classificarSite(site);
+  const noSite = social.tipo === "social" ? perfilInstagram(social.url) : null;
+  if (!noSite || (informado && informado !== noSite)) return { site: site?.trim() || null, instagram: informado };
+  return { site: null, instagram: noSite };
+}

@@ -58,12 +58,14 @@ const sempre = () => [tr("Lista negra"), tr("Pediu para parar"), tr("Pediu uma p
 
 export default async function PaginaTravas() {
   await exigirUsuario();
-  const [t, hoje, iaHoje, usd, precos] = await Promise.all([
+  const [t, hoje, iaHoje, usd, precos, perfisHoje, analisesHoje] = await Promise.all([
     lerTravas(),
     enviosDeHoje(),
     db.evento.count({ where: { porIa: true, tipo: "MENSAGEM_ENVIADA", criadoEm: { gte: inicioDoDia() } } }),
     gastoDeHojeUsd(),
     lerPrecos(),
+    db.dossie.count({ where: { perfilEm: { gte: inicioDoDia() } } }),
+    db.dossie.count({ where: { analisadoEm: { gte: inicioDoDia() } } }),
   ]);
   const gastoReais = usd * cotacao(precos);
   const ligadas = Object.values(t).filter((x) => x.ligado).length;
@@ -141,6 +143,20 @@ export default async function PaginaTravas() {
         <Trava id="teto" ligado={t.teto.ligado} icone="dinheiro" titulo={tr("Teto de gasto por dia")} agora={tr("{0} de {1} hoje", brl(gastoReais), brl(t.teto.reaisDia))}>
           <Campo rotulo={tr("Teto por dia ({0})", simboloMoeda(moedaDoCusto()))}>
             <input name="reaisDia" type="number" step="0.5" min={0.5} defaultValue={t.teto.reaisDia} className="campo num" />
+          </Campo>
+        </Trava>
+      </Grupo>
+
+      <Grupo nome={tr("Raio-X")}>
+        <Trava id="raioxManual" ligado={t.raioxManual.ligado} icone="busca" titulo={tr("Só quando eu pedir")} agora={tr("Quem entra na esteira espera o seu clique")} />
+        <Trava id="perfisPorDia" ligado={t.perfisPorDia.ligado} icone="relogio" titulo={tr("Perfis do Instagram por dia")} agora={tr("{0} de {1} hoje", perfisHoje, t.perfisPorDia.valor)}>
+          <Campo rotulo={tr("Perfis por dia")} dica={tr("O Rastro também tem o limite dele por hora e por dia.")}>
+            <input name="valor" type="number" min={1} max={1000} defaultValue={t.perfisPorDia.valor} className="campo num" />
+          </Campo>
+        </Trava>
+        <Trava id="analisesPorDia" ligado={t.analisesPorDia.ligado} icone="robo" titulo={tr("Análises de IA por dia")} agora={tr("{0} de {1} hoje", analisesHoje, t.analisesPorDia.valor)}>
+          <Campo rotulo={tr("Análises por dia")}>
+            <input name="valor" type="number" min={1} max={1000} defaultValue={t.analisesPorDia.valor} className="campo num" />
           </Campo>
         </Trava>
       </Grupo>

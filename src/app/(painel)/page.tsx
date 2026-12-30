@@ -26,6 +26,7 @@ const GRUPOS: Record<GrupoHoje["id"], { nome: string; botao: string }> = {
   quentes: { get nome() { return tr("Olharam a página"); }, get botao() { return tr("Chamar"); } },
   aprovar: { get nome() { return tr("Prontas para enviar"); }, get botao() { return tr("Enviar"); } },
   retomar: { get nome() { return tr("Sumiram"); }, get botao() { return tr("Retomar"); } },
+  completar: { get nome() { return tr("Completar informações"); }, get botao() { return tr("Completar"); } },
 };
 const LIGAR = { get checkout() { return tr("Checkout"); }, whatsapp: "WhatsApp", rastro: "Rastro", email: "E-mail" } as const;
 const FUNIL = ETAPAS.filter((e) => e.id !== "DESCARTADO");

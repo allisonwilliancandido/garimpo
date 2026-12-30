@@ -13,6 +13,11 @@ export const ROTAS: RotaApi[] = [
   { area: "negocios", metodo: "DELETE", caminho: "/api/v1/negocios/{id}", faz: "Apaga o negócio e tudo dele." },
   { area: "negocios", metodo: "POST", caminho: "/api/v1/negocios/{id}/etapa", faz: "Move de etapa. FECHADO aceita valorFechado em centavos; DESCARTADO aceita motivo.", corpo: { etapa: "DESCARTADO", motivo: "sem_interesse|nao_respondeu|sem_whatsapp|fora_do_perfil|outro", valorFechado: 49700 } },
   { area: "negocios", metodo: "POST", caminho: "/api/v1/negocios/{id}/notas", faz: "Anota algo no histórico.", corpo: { texto: "Dono só atende depois das 18h." } },
+  { area: "negocios", metodo: "GET", caminho: "/api/v1/negocios/{id}/dossie", faz: "Raio-X do negócio: o que faz, serviços, marca, público e o que falta. Cada informação diz de onde veio." },
+  { area: "negocios", metodo: "PATCH", caminho: "/api/v1/negocios/{id}/dossie", faz: "Completa o raio-x. origem: encontrado (você leu em algum lugar) ou ia (você concluiu). Nunca invente. O que o dono informou não muda e volta em mantidos.", corpo: { origem: "encontrado", instagram: "@perfil", campos: { sobre: "…", servicos: "um por linha", cores: "#a03d16,#f6f1e7", publico: "…", diferenciais: "…", tom: "…" } } },
+  { area: "negocios", metodo: "POST", caminho: "/api/v1/negocios/{id}/dossie/buscar", faz: "Busca o raio-x sozinho: site, Instagram público e análise da IA. Entra na fila (202) e respeita os limites do dia; acompanhe em fase no GET do dossie." },
+  { area: "negocios", metodo: "GET", caminho: "/api/v1/negocios/{id}/propostas", faz: "Propostas do negócio, com link, preço congelado e visitas." },
+  { area: "negocios", metodo: "POST", caminho: "/api/v1/negocios/{id}/propostas", faz: "Cria uma proposta com link. O preço sai do catálogo, não vai no corpo. problema: só o que foi observado de verdade (veja analise.oportunidade no dossie). Não envia nada.", corpo: { produtoId: "vazio = o produto do negócio", problema: "Hoje quem procura você encontra só o Instagram.", solucao: "vazio = a descrição do produto" } },
   // Rastro
   { area: "produtos", metodo: "GET", caminho: "/api/v1/produtos", faz: "O que o dono vende, qual está em foco e o resultado de cada um. Leia antes de prospectar: vale para qualquer produto, não só site." },
   { area: "produtos", metodo: "POST", caminho: "/api/v1/produtos", faz: "Cadastra um produto. preco em centavos (sem preço = a combinar).", corpo: { nome: "Caixa kraft para entrega", tipo: "produto|digital|servico|sistema|site|marketing|social|outro", descricao: "Pacote com 50 caixas", preco: 8900, mensal: false, ramos: ["restaurante", "padaria"], estoque: 40 } },
@@ -56,7 +61,7 @@ export const ROTAS: RotaApi[] = [
   { area: "conversas", metodo: "GET", caminho: "/api/v1/conversas/travas", faz: "Travas de envio (pausa, modo teste, limite por dia, intervalo)." },
   { area: "conversas", metodo: "PUT", caminho: "/api/v1/conversas/travas", faz: "Muda as travas.", corpo: { pausado: false, somenteTeste: true, numerosTeste: ["11999990000"], limiteDia: 20, intervaloMinSeg: 180, intervaloMaxSeg: 480 } },
   // Travas
-  { area: "travas", metodo: "GET", caminho: "/api/v1/travas", faz: "Todas as travas, cada uma com ligado e os valores dela (aquecimento, pausa, modoTeste, limiteDia, espacamento, horario, iaPorConversa, iaPorDia, iaAtraso, teto)." },
+  { area: "travas", metodo: "GET", caminho: "/api/v1/travas", faz: "Todas as travas, cada uma com ligado e os valores dela (aquecimento, pausa, modoTeste, limiteDia, espacamento, horario, iaPorConversa, iaPorDia, iaAtraso, teto, raioxManual, perfisPorDia, analisesPorDia)." },
   { area: "travas", metodo: "PUT", caminho: "/api/v1/travas", faz: "Muda uma trava só.", corpo: { id: "horario", ligado: true, inicio: "08:00", fim: "19:00", dias: [1, 2, 3, 4, 5] } },
   // Custos
   { area: "custos", metodo: "GET", caminho: "/api/v1/custos", faz: "Quanto a IA, a transcrição e a voz gastaram: por modelo, função, conversa, agente externo e dia.", consulta: { periodo: "hoje|7d|30d|mes" } },
@@ -103,6 +108,9 @@ const TRABALHO = [
   "POST /api/mcp",
   "POST /api/v1/negocios",
   "PATCH /api/v1/negocios/{id}",
+  "PATCH /api/v1/negocios/{id}/dossie",
+  "POST /api/v1/negocios/{id}/dossie/buscar",
+  "POST /api/v1/negocios/{id}/propostas",
   "POST /api/v1/negocios/{id}/etapa",
   "POST /api/v1/negocios/{id}/notas",
   "POST /api/v1/rastro",

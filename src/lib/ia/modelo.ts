@@ -13,7 +13,9 @@ import { conferirTeto, registrarGasto, TetoAtingido, type Uso } from "@/lib/cust
  * em mensagem de erro.
  */
 
-export type MensagemIa = { papel: "usuario" | "assistente"; texto: string };
+export type ImagemIa = { mime: string; base64: string };
+/** Imagem só em mensagem do usuário, e só modelo que enxerga aceita: os outros devolvem erro. */
+export type MensagemIa = { papel: "usuario" | "assistente"; texto: string; imagens?: ImagemIa[] };
 export type RespostaIa = { texto: string; tokensEntrada: number; tokensSaida: number; cortada: boolean; provedor: string; modelo: string; custoUsd?: number | null };
 
 const NOME: Record<string, string> = { anthropic: "Claude", openai: "OpenAI", google: "Gemini", xai: "Grok", deepseek: "DeepSeek", openrouter: "OpenRouter", compativel: "IA compatível" };
@@ -65,7 +67,7 @@ export async function chamarCom(p: Pedido): Promise<RespostaIa> {
     const r = await buscar(p.provedor, "https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": chave, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({ model: modelo, max_tokens: max, system: p.sistema, messages: p.mensagens.map((m) => ({ role: m.papel === "usuario" ? "user" : "assistant", content: m.texto })) }),
+      body: JSON.stringify({ model: modelo, max_tokens: max, system: p.sistema, messages: p.mensagens.map((m) => ({ role: m.papel === "usuario" ? "user" : "assistant", content: m.imagens?.length ? [...m.imagens.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mime, data: i.base64 } })), { type: "text", text: m.texto }] : m.texto })) }),
     }, t);
     if (!r.ok) throw erroHttp(p.provedor, r.status, await r.text(), chave);
     const d = (await r.json()) as { content?: { type: string; text?: string }[]; stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number } };
@@ -77,7 +79,7 @@ export async function chamarCom(p: Pedido): Promise<RespostaIa> {
     const r = await buscar(p.provedor, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": chave },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: p.sistema }] }, contents: p.mensagens.map((m) => ({ role: m.papel === "usuario" ? "user" : "model", parts: [{ text: m.texto }] })), generationConfig: { maxOutputTokens: max } }),
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: p.sistema }] }, contents: p.mensagens.map((m) => ({ role: m.papel === "usuario" ? "user" : "model", parts: [...(m.imagens ?? []).map((i) => ({ inlineData: { mimeType: i.mime, data: i.base64 } })), { text: m.texto }] })), generationConfig: { maxOutputTokens: max } }),
     }, t);
     if (!r.ok) throw erroHttp(p.provedor, r.status, await r.text(), chave);
     const d = (await r.json()) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[]; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } };
@@ -98,7 +100,7 @@ export async function chamarCom(p: Pedido): Promise<RespostaIa> {
     },
     body: JSON.stringify({
       model: modelo,
-      messages: [{ role: "system", content: p.sistema }, ...p.mensagens.map((m) => ({ role: m.papel === "usuario" ? "user" : "assistant", content: m.texto }))],
+      messages: [{ role: "system", content: p.sistema }, ...p.mensagens.map((m) => ({ role: m.papel === "usuario" ? "user" : "assistant", content: m.imagens?.length ? [{ type: "text", text: m.texto }, ...m.imagens.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.base64}` } }))] : m.texto }))],
       ...(p.provedor === "openai" ? { max_completion_tokens: max } : { max_tokens: p.provedor === "deepseek" ? Math.min(max, 8192) : max }),
       // OpenRouter devolve o custo exato da chamada.
       ...(p.provedor === "openrouter" ? { usage: { include: true } } : {}),

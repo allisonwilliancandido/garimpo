@@ -8,10 +8,11 @@ import { escolher, oQueFunciona } from "@/lib/aprendido";
 import { EnvioBloqueado, enviarMensagem, situacaoEnvio, type Bloqueio } from "@/lib/conversa";
 import { configConversa } from "@/lib/config";
 import { db } from "@/lib/db";
+import { EM_ANDAMENTO } from "@/lib/dossie/campos";
 import { linkDaPrevia } from "@/lib/ia/agente";
 import { checarTexto } from "@/lib/lista-negra";
 import { criarNegocio, registrarEvento } from "@/lib/negocios";
-import type { Produto } from "@/generated/prisma/client";
+import type { Prisma, Produto } from "@/generated/prisma/client";
 import { gerarPrevia } from "@/lib/previas";
 import { acabou, modeloDoProduto, precoDe, produtoDo, produtoEmFoco } from "@/lib/produtos";
 import { buscarPorTipo, fontesLigadas, type Lugar } from "@/lib/rastro";
@@ -41,6 +42,8 @@ export type ConfigPiloto = {
   porDia: number;
   notaMin: number;
   semSite: boolean;
+  /** Só monta a página e chama depois que o raio-x tem o essencial (ou você mandou seguir sem). */
+  esperarDossie: boolean;
   modeloId: string | null;
   /** O que ele vende. Vazio = o produto em foco. */
   produtoId: string | null;
@@ -54,7 +57,7 @@ export type ConfigPiloto = {
 };
 
 const PADRAO: ConfigPiloto = {
-  ligado: false, modo: "rascunho", nichos: [], cidades: [], pais: "BR", porDia: 5, notaMin: 0, semSite: false, modeloId: null, produtoId: null,
+  ligado: false, modo: "rascunho", nichos: [], cidades: [], pais: "BR", porDia: 5, notaMin: 0, semSite: false, esperarDossie: true, modeloId: null, produtoId: null,
   aberturas: [], retomadas: [], desde: null, parada: null, busca: { dia: "", vezes: 0, em: null, vez: 0, aviso: null },
 };
 const AUTOR = { agente: "PILOTO", agenteNome: "Piloto" };
@@ -166,20 +169,47 @@ async function freou(cfg: ConfigPiloto, agora: Date): Promise<string | null> {
 
 const diaDe = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: relogio() }).format(d);
 
+/** Os que o piloto achou e ainda não preparou. Sem raio-x são de antes dele existir: ficam como estavam. */
+const NAO_PREPARADOS: Prisma.NegocioWhereInput = { origem: "piloto", etapa: "ENCONTRADO", conversaPausada: false, dossie: { isNot: null }, previas: { none: {} } };
+/** Dá para montar: você mandou seguir, está completo, ou tem o essencial e a busca e a análise já terminaram. */
+const PRONTO_PARA_MONTAR: Prisma.DossieWhereInput = { OR: [{ dispensado: true }, { estado: "COMPLETO" }, { estado: { not: "PRECISA" }, fase: { notIn: EM_ANDAMENTO } }] };
+/** Só o que depende de você: o que ainda está sendo lido anda sozinho. */
+const ESPERANDO: Prisma.NegocioWhereInput = { ...NAO_PREPARADOS, dossie: { is: { estado: "PRECISA", dispensado: false, fase: { notIn: EM_ANDAMENTO } } } };
+
+/** Muita gente esperando raio-x: achar mais só aumentaria o que você tem para completar. */
+export const filaCheia = (cfg: Pick<ConfigPiloto, "porDia">, esperando: number) => esperando >= Math.max(5, cfg.porDia * 2);
+
+/** Esperavam o raio-x e já podem andar. */
+async function liberados(cfg: ConfigPiloto) {
+  const ns = await db.negocio.findMany({ where: cfg.esperarDossie ? { ...NAO_PREPARADOS, dossie: { is: PRONTO_PARA_MONTAR } } : NAO_PREPARADOS, orderBy: { criadoEm: "asc" }, take: 200, select: { id: true } });
+  // Com passo criado já foi preparado (ou falhou uma vez): não tenta de novo a cada minuto.
+  const comPasso = new Set((await db.passoPiloto.findMany({ where: { negocioId: { in: ns.map((n) => n.id) } }, select: { negocioId: true } })).map((x) => x.negocioId));
+  return ns.map((n) => n.id).filter((id) => !comPasso.has(id)).slice(0, 3);
+}
+
 async function garimpar(cfg: ConfigPiloto, agora: Date) {
-  const hoje = await db.negocio.count({ where: { origem: "piloto", criadoEm: { gte: inicioDoDia(agora) } } });
+  const [hoje, prontos, esperando] = await Promise.all([db.negocio.count({ where: { origem: "piloto", criadoEm: { gte: inicioDoDia(agora) } } }), liberados(cfg), cfg.esperarDossie ? db.negocio.count({ where: ESPERANDO }) : 0]);
   // Poucos por volta: gerar e publicar prévia leva um tempo, e o próximo minuto continua.
   let falta = Math.min(3, cfg.porDia - hoje);
-  if (falta <= 0) return;
+  if (cfg.esperarDossie && filaCheia(cfg, esperando)) falta = 0;
+  if (falta <= 0 && !prontos.length) return;
   const produto = await produtoDoPiloto(cfg);
   if (!produto || acabou(produto)) return gravarPiloto({ busca: { ...cfg.busca, aviso: produto ? tr("{0} acabou: não procuro gente nova até repor o estoque.", produto.nome) : tr("Sem produto para oferecer: escolha um no piloto.") } });
+  const semModelo = async () => gravarPiloto({ busca: { ...(await lerPiloto()).busca, aviso: tr("O modelo escolhido não existe mais. Escolha outro.") } });
+  if (prontos.length) {
+    const modeloId = await modeloDoPiloto(cfg, produto);
+    if (!modeloId) return semModelo();
+    const aprendido = (await oQueFunciona(agora)).mensagem;
+    for (const id of prontos) await preparar(id, cfg, modeloId, aprendido, agora);
+  }
+  if (falta <= 0) return;
   let lista = await candidatos(cfg);
   if (lista.length < falta) {
     if (!(await buscarMais(cfg, agora))) return;
     lista = await candidatos(cfg);
   }
   const modeloId = await modeloDoPiloto(cfg, produto);
-  if (!modeloId) return gravarPiloto({ busca: { ...(await lerPiloto()).busca, aviso: tr("O modelo escolhido não existe mais. Escolha outro.") } });
+  if (!modeloId) return semModelo();
   const aprendido = (await oQueFunciona(agora)).mensagem;
   for (const a of lista) {
     if (falta <= 0) break;
@@ -188,21 +218,29 @@ async function garimpar(cfg: ConfigPiloto, agora: Date) {
     await ligarAchado(lugar, a.cidade ?? "", r.negocio.id);
     if (!r.novo) continue;
     falta--;
-    try {
-      await gerarPrevia(r.negocio.id, modeloId, {}, AUTOR);
-    } catch (e) {
-      await registrarEvento({ negocioId: r.negocio.id, ...AUTOR, tipo: "NOTA", texto: tr("Não consegui gerar a prévia: {0}", e instanceof Error ? e.message : String(e)) });
-      continue;
-    }
-    // Conta o que já está na fila, senão uma leva inteira sairia com a mesma mensagem.
-    const naFila = await db.passoPiloto.groupBy({ by: ["base"], where: { passo: 0, estado: { in: ["PRONTO", "RASCUNHO"] } }, _count: { _all: true } });
-    const linhas = cfg.aberturas.map((chave) => {
-      const l = aprendido.find((x) => x.chave === chave) ?? { chave, contatados: 0, responderam: 0, fecharam: 0 };
-      const extra = naFila.find((x) => x.base === chave)?._count._all ?? 0;
-      return l.contatados < 15 ? { ...l, contatados: l.contatados + extra } : l;
-    });
-    await db.passoPiloto.create({ data: { negocioId: r.negocio.id, passo: 0, base: escolher(cfg.aberturas, linhas), texto: "", rodarEm: agora } });
+    // Acabou de entrar: o raio-x ainda está vazio. Uma próxima volta prepara quando ele ficar pronto.
+    if (!cfg.esperarDossie) await preparar(r.negocio.id, cfg, modeloId, aprendido, agora);
   }
+}
+
+/** Monta a página e marca a primeira mensagem. */
+async function preparar(negocioId: string, cfg: ConfigPiloto, modeloId: string, aprendido: Awaited<ReturnType<typeof oQueFunciona>>["mensagem"], agora: Date) {
+  try {
+    await gerarPrevia(negocioId, modeloId, {}, AUTOR);
+  } catch (e) {
+    const texto = tr("Não consegui gerar a prévia: {0}", e instanceof Error ? e.message : String(e));
+    await registrarEvento({ negocioId, ...AUTOR, tipo: "NOTA", texto });
+    await db.passoPiloto.create({ data: { negocioId, passo: 0, base: "", texto: "", estado: "FALHOU", motivo: texto.slice(0, 400), rodarEm: agora } });
+    return;
+  }
+  // Conta o que já está na fila, senão uma leva inteira sairia com a mesma mensagem.
+  const naFila = await db.passoPiloto.groupBy({ by: ["base"], where: { passo: 0, estado: { in: ["PRONTO", "RASCUNHO"] } }, _count: { _all: true } });
+  const linhas = cfg.aberturas.map((chave) => {
+    const l = aprendido.find((x) => x.chave === chave) ?? { chave, contatados: 0, responderam: 0, fecharam: 0 };
+    const extra = naFila.find((x) => x.base === chave)?._count._all ?? 0;
+    return l.contatados < 15 ? { ...l, contatados: l.contatados + extra } : l;
+  });
+  await db.passoPiloto.create({ data: { negocioId, passo: 0, base: escolher(cfg.aberturas, linhas), texto: "", rodarEm: agora } });
 }
 
 /** Lugares das buscas do piloto que ainda ninguém chamou, do mais promissor para o menos. */
@@ -429,16 +467,17 @@ async function limparRascunhos() {
 /** Números e próximos passos para a tela. */
 export async function situacaoPiloto(agora = new Date()) {
   const hoje = inicioDoDia(agora);
-  const [achadosHoje, rascunhos, enviadasHoje, proximos, total] = await Promise.all([
+  const [achadosHoje, rascunhos, enviadasHoje, proximos, total, esperando] = await Promise.all([
     db.negocio.count({ where: { origem: "piloto", criadoEm: { gte: hoje } } }),
     db.passoPiloto.count({ where: { estado: "RASCUNHO" } }),
     db.passoPiloto.count({ where: { estado: "ENVIADA", enviadoEm: { gte: hoje } } }),
     db.passoPiloto.findMany({ where: { OR: [{ estado: { in: ["PRONTO", "APROVADA", "ENVIANDO"] } }, { estado: "FALHOU", atualizadoEm: { gte: new Date(agora.getTime() - 2 * DIA) } }] }, orderBy: { rodarEm: "asc" }, take: 8 }),
     db.negocio.findMany({ where: { origem: "piloto" }, select: { etapa: true } }),
+    db.negocio.count({ where: ESPERANDO }),
   ]);
   const nomes = new Map((await db.negocio.findMany({ where: { id: { in: proximos.map((p) => p.negocioId) } }, select: { id: true, nome: true } })).map((n) => [n.id, n.nome]));
   return {
-    achadosHoje, rascunhos, enviadasHoje,
+    achadosHoje, rascunhos, enviadasHoje, esperando,
     responderam: total.filter((n) => n.etapa === "RESPONDEU" || n.etapa === "FECHADO").length,
     total: total.length,
     proximos: proximos.filter((p) => nomes.has(p.negocioId)).map((p) => ({ id: p.id, negocioId: p.negocioId, nome: nomes.get(p.negocioId)!, passo: p.passo, rodarEm: p.rodarEm, motivo: p.motivo, falhou: p.estado === "FALHOU" })),

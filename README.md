@@ -113,6 +113,8 @@ Sistema de prospecção completo, aberto e grátis. Você baixa, sobe onde quise
 
 - **Produtos:** o que você vende, com preço, foto e estoque. É daqui que saem a busca, a página, a conversa, a cobrança e a entrega.
 - **Piloto:** acha gente nova, monta a página e escreve com as suas mensagens. Você aprova, ou ele envia dentro das travas. Precisa de uma máquina ligada (não roda na Vercel).
+- **Raio-X do negócio:** quem entra na esteira tem o site e o Instagram público lidos, e a IA resume o que ele faz, o que vende e a cara da marca. Cada conclusão mostra o trecho de onde saiu; sem trecho, não entra. O que faltar aparece em Hoje para você completar, colar um print ou perguntar ao cliente. O Piloto espera o raio-x antes de montar a página (dá para desligar em Piloto).
+- **Propostas:** a partir do raio-x, uma página com o que você viu, o que propõe e o preço do seu catálogo. Vai para a conversa como rascunho, para você aprovar.
 - **Aquecedor:** a jornada do número novo, dia a dia, com limite que sobe aos poucos.
 - **Rastro:** acha negócios no Google Maps com um navegador de verdade, junto com Google Places, Serper e OpenStreetMap.
 - **Mapa do Rastro:** tudo que você já garimpou, com mapa de calor, filtros e o **Garimpar ao redor** (raio de 5 a 50 km a partir de um negócio).
@@ -208,6 +210,8 @@ O mapa (`GET /api/v1`) lista cada rota com exemplo. OpenAPI em `/api/v1/openapi.
 | Área | O que dá para fazer |
 | --- | --- |
 | Negócios | listar, criar (sem duplicar), editar, mover de etapa, anotar |
+| Raio-X | ver, completar e mandar buscar de novo (`/negocios/{id}/dossie`) |
+| Propostas | listar e criar com o preço do catálogo (`/negocios/{id}/propostas`) |
 | Produtos | listar, cadastrar, mudar preço e estoque, escolher o foco |
 | Rastro | buscar no Maps e já pôr na esteira |
 | Prévias | criar/editar modelos, gerar prévia, mudar status |
@@ -248,6 +252,8 @@ Na API oficial da Meta, o **App secret** é obrigatório: é ele que prova que a
 - **`better-sqlite3` não instala (npm 11 bloqueando scripts):** `npm approve-scripts better-sqlite3 prisma @prisma/engines` e `npm install` de novo.
 - **Rastro "fora do ar":** ele está rodando? `npm run tudo`, ou `npm start` dentro de `servicos/rastro`.
 - **Captcha do Google:** abra a janela do Chromium do Rastro e resolva. Diminua `RASTRO_LIMITE_HORA` no `servicos/rastro/.env`.
+- **O raio-x não lê o Instagram:** atualize e reinicie o Rastro, que é quem abre o perfil. Ele lê só o que é público, sem login, no máximo 12 perfis por hora e 40 por dia (`RASTRO_PERFIS_HORA` e `RASTRO_PERFIS_DIA`). Quando o Instagram pede login, ele para por uma hora ou mais e o negócio aparece em Hoje para você completar. Os termos do Instagram restringem a leitura automática: use com moderação ou desligue em Travas.
+- **O raio-x parou no meio do dia:** os limites de perfis e de análises por dia ficam em Travas, e o teto de gasto também vale para ele. O que passar do limite continua no dia seguinte.
 
 ## Estrutura
 
@@ -256,7 +262,7 @@ src/app/(painel)   telas do painel
 src/app/api/v1     API dos agentes
 src/lib            regras: conversa, travas, checkout, WhatsApp, prévias, lista negra, skills
 prisma/            banco (schema.base.prisma vira SQLite ou Postgres)
-servicos/rastro    buscador do Google Maps (Playwright)
+servicos/rastro    buscador do Google Maps e leitor de perfil público do Instagram (Playwright)
 servicos/whatsapp  WhatsApp por QR code (Baileys); src/leitor.ts lê todo tipo de mensagem, aqui e no painel
 sistema/           instalação, banco e os comandos do npm
 skills/            skills que entram na instalação

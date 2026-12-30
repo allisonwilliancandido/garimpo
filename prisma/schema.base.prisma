@@ -84,6 +84,8 @@ model Negocio {
   eventos            Evento[]
   previas            Previa[]
   cobrancas          Cobranca[]
+  dossie             Dossie?
+  propostas          Proposta[]
 
   @@index([etapa])
   @@index([whatsapp])
@@ -91,6 +93,60 @@ model Negocio {
   @@index([criadoEm])
   @@index([whatsappJid])
   @@index([produtoId])
+}
+
+/// O raio-x do negócio: o que ele faz e como é a marca dele. Só existe para quem entrou na esteira.
+model Dossie {
+  id           String   @id @default(cuid())
+  negocioId    String   @unique
+  negocio      Negocio  @relation(fields: [negocioId], references: [id], onDelete: Cascade)
+  /// PRECISA (falta o essencial) | PARCIAL | COMPLETO. Calculado dos campos a cada gravação.
+  estado       String   @default("PRECISA")
+  /// O dono mandou seguir sem completar: sai de Hoje e o Piloto não espera mais.
+  dispensado   Boolean  @default(false)
+  /// JSON { sobre: { valor, origem, em }, ... }. origem: encontrado | ia | voce
+  campos       String   @default("{}")
+  /// Arquivos em dados/midia/.
+  logo         String?
+  fotos        String   @default("[]")
+  /// PARADA (nunca buscou) | FILA | LENDO | ANALISANDO | PRONTA | FALHOU
+  fase         String   @default("PARADA")
+  /// Por que parou ou o que está esperando, para mostrar na tela.
+  aviso        String?
+  /// JSON com o que foi lido: Instagram, site e perfis em dúvida.
+  fontes       String   @default("{}")
+  /// JSON com a oportunidade, os textos da página, a pergunta e os trechos que provam cada conclusão.
+  analise      String   @default("{}")
+  /// Última leitura de perfil e última análise paga: contam nos limites do dia.
+  perfilEm     DateTime?
+  analisadoEm  DateTime?
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  @@index([estado])
+}
+
+/// A proposta que o cliente abre em /proposta/{token}. O preço é copiado do catálogo na criação: não muda depois de enviado.
+model Proposta {
+  id          String    @id @default(cuid())
+  token       String    @unique
+  negocioId   String
+  negocio     Negocio   @relation(fields: [negocioId], references: [id], onDelete: Cascade)
+  produtoId   String?
+  produtoNome String
+  problema    String
+  solucao     String
+  /// JSON: linhas de preço já escritas no idioma do cliente.
+  precos      String    @default("[]")
+  previaId    String?
+  /// ATIVA | DESCARTADA
+  status      String    @default("ATIVA")
+  visitas     Int       @default(0)
+  vistaEm     DateTime?
+  expiraEm    DateTime
+  criadoEm    DateTime  @default(now())
+
+  @@index([negocioId])
 }
 
 /// Quem pediu para parar. Fica guardado mesmo depois de apagar o negócio: ninguém chama de novo sem querer.
@@ -427,7 +483,7 @@ model PedidoEncaminhar {
 /// O que está marcado para rodar depois (ex.: a resposta da IA). Fica no banco para sobreviver a reinício.
 model Tarefa {
   id           String   @id @default(cuid())
-  /// RESPONDER_IA
+  /// RESPONDER_IA | RAIOX_COLETA | RAIOX_ANALISE
   tipo         String
   negocioId    String
   /// JSON com o que a tarefa precisa.

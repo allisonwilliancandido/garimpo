@@ -120,6 +120,44 @@ export function lerReceita(bruto: unknown): Receita | null {
 
 export { EXEMPLOS_RAMO, ramoDe, ramoPorId, RAMOS };
 
+// ------------------------------------------------------------ a marca do negócio
+
+/** O que o raio-x sabe do negócio, para a página sair com a cara dele. Os textos chegam crus: quem escapa é a montagem. */
+export type Marca = { cores: string[]; logo: string | null; fotos: string[]; chamada: string; sobre: string; servicos: [string, string][] };
+
+const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const hex = (c: number[]) => `#${c.map((x) => Math.round(Math.max(0, Math.min(255, x))).toString(16).padStart(2, "0")).join("")}`;
+const misturar = (a: string, b: string, parte: number) => hex(rgb(a).map((x, i) => x * parte + rgb(b)[i] * (1 - parte)));
+const luz = (h: string) => {
+  const [r, g, b] = rgb(h).map((x) => (x / 255 <= 0.03928 ? x / 255 / 12.92 : ((x / 255 + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+export const contraste = (a: string, b: string) => {
+  const [x, y] = [luz(a), luz(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+};
+
+export type Paleta = { id: string; bg: string; bg2: string; tx: string; tx2: string; ac: string; at: string };
+/** Paleta a partir das cores dele, com leitura garantida (contraste 4,5). Sem cor que sirva: null, e vale a do sorteio. */
+export function paletaDaMarca(cores: string[]): Paleta | null {
+  // Branco e cinza claro são fundo, não cor de marca.
+  const quaseBranco = (c: string) => luz(c) > 0.6 && Math.min(...rgb(c)) / Math.max(...rgb(c)) > 0.85;
+  const base = cores.find((c) => /^#[0-9a-f]{6}$/i.test(c) && !quaseBranco(c));
+  if (!base) return null;
+  const bg = misturar(base, "#ffffff", 0.05);
+  const bg2 = misturar(base, "#ffffff", 0.14);
+  const tx = misturar(base, "#121212", 0.12);
+  const tx2 = misturar(base, "#4c4c4c", 0.14);
+  // Cor clara (amarelo, lima): fica como é, com texto escuro em cima, igual à paleta "sol".
+  if (contraste(base, "#ffffff") < 2.8) return { id: "sol", bg, bg2, tx, tx2, ac: base, at: tx };
+  let ac = base;
+  for (let i = 0; i < 20 && Math.min(contraste(ac, "#ffffff"), contraste(ac, bg2)) < 4.5; i++) ac = misturar(ac, "#000000", 0.93);
+  return { id: "marca", bg, bg2, tx, tx2, ac, at: "#ffffff" };
+}
+
+/** Texto de fora dentro do HTML: sem tag e sem {{variável}}, que o preenchimento trocaria. */
+const seguro = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/\{/g, "&#123;").replace(/\}/g, "&#125;");
+
 // ------------------------------------------------------------ montagem
 
 const svg = (d: keyof typeof DESENHOS, c = "") => `<svg class="ico ${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DESENHOS[d]}</svg>`;
@@ -138,12 +176,14 @@ function arte(ramo: Ramo, n: number) {
   return `<div class="arte" aria-hidden="true"><svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">${f}<g transform="translate(${x - 48} ${y - 48}) scale(4)" fill="none" stroke="${cor}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">${DESENHOS[ramo.desenho]}</g></svg></div>`;
 }
 
-const imagem = (ramo: Ramo, n: number, prioridade = false) => {
-  const f = ramo.fotos.length ? ramo.fotos[n % ramo.fotos.length] : null;
+type RamoMontado = Ramo & { /** Fotos do próprio negócio, cada uma usada uma vez; acabou, entra o desenho do ramo. */ dele?: string[]; sobreDele?: string };
+const temFoto = (ramo: RamoMontado) => (ramo.dele ? ramo.dele.length > 0 : ramo.fotos.length > 0);
+const imagem = (ramo: RamoMontado, n: number, prioridade = false) => {
+  const f = ramo.dele ? (ramo.dele.shift() ?? null) : ramo.fotos.length ? ramo.fotos[n % ramo.fotos.length] : null;
   return f ? `<div class="arte"><img src="${f}" alt="" ${prioridade ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"></div>` : arte(ramo, n);
 };
 
-type Ctx = { ramo: Ramo; um: <T>(l: readonly T[]) => T; n: number };
+type Ctx = { ramo: RamoMontado; um: <T>(l: readonly T[]) => T; n: number };
 const cab = (olho: string, titulo: string) => `<header class="cab"><p class="olho">${olho}</p><h2>${titulo}</h2></header>`;
 const notaFrase = `{{#nota}}<p class="nota"><b>{{nota}}</b> no Google{{#avaliacoes}}, {{avaliacoes}} avaliações{{/avaliacoes}}</p>{{/nota}}`;
 
@@ -152,19 +192,19 @@ const DESENHO: Record<SecaoId, Record<string, (c: Ctx) => string>> = {
     centro: (c) => `<header class="topo t-centro"><p class="olho">${lugar}</p><h1>{{nome}}</h1><p class="lead">${c.um(c.ramo.chamadas)}</p><div class="acoes">${zap()}${mapa()}</div>${notaFrase}<div class="tira">${imagem(c.ramo, c.n, true)}${imagem(c.ramo, c.n + 1)}${imagem(c.ramo, c.n + 2)}</div></header>`,
     dividido: (c) => `<header class="topo t-dividido"><div><p class="olho">${lugar}</p><h1>{{nome}}</h1><p class="lead">${c.um(c.ramo.chamadas)}</p><div class="acoes">${zap()}${mapa()}</div>${notaFrase}</div>${imagem(c.ramo, c.n, true)}</header>`,
     cartaz: (c) => `<header class="topo t-cartaz"><div class="chapa"><p class="olho">${lugar}</p><h1>{{nome}}</h1><div class="pe"><p class="lead">${c.um(c.ramo.chamadas)}</p><div class="acoes">${zap("Falar no WhatsApp", "b3")}</div></div>${svg(c.ramo.desenho, "marca-d")}</div></header>`,
-    moldura: (c) => `<header class="topo t-moldura">${c.ramo.fotos.length ? imagem(c.ramo, c.n, true) : `<div class="trio">${[0, 1, 2].map((i) => arte(c.ramo, c.n + i)).join("")}</div>`}<div class="placa"><p class="olho">${lugar}</p><h1>{{nome}}</h1><p class="lead">${c.um(c.ramo.chamadas)}</p><div class="acoes">${zap()}${mapa()}</div>${notaFrase}</div></header>`,
+    moldura: (c) => `<header class="topo t-moldura">${temFoto(c.ramo) ? imagem(c.ramo, c.n, true) : `<div class="trio">${[0, 1, 2].map((i) => arte(c.ramo, c.n + i)).join("")}</div>`}<div class="placa"><p class="olho">${lugar}</p><h1>{{nome}}</h1><p class="lead">${c.um(c.ramo.chamadas)}</p><div class="acoes">${zap()}${mapa()}</div>${notaFrase}</div></header>`,
     foto: (c) => `<header class="topo t-foto">${imagem(c.ramo, c.n, true)}<div><p class="olho">${lugar}</p><h1>{{nome}}</h1><p class="lead">${c.um(c.ramo.chamadas)}</p><div class="acoes">${zap("Falar no WhatsApp", "b4")}</div></div></header>`,
   },
   servicos: {
-    lista: (c) => `<section class="s-lista">${cab("Serviços", c.um(c.ramo.tituloServicos))}<ul>${c.ramo.servicos.map(([t, d]) => `<li><h3>${t}</h3><p>${d}</p></li>`).join("")}</ul></section>`,
-    grade: (c) => `<section class="s-grade fundo2">${cab("Serviços", c.um(c.ramo.tituloServicos))}<ul>${c.ramo.servicos.slice(0, 4).map(([t, d]) => `<li><h3>${t}</h3><p>${d}</p></li>`).join("")}</ul></section>`,
-    mosaico: (c) => `<section class="s-mosaico">${cab("Serviços", c.um(c.ramo.tituloServicos))}<ul>${c.ramo.servicos.slice(0, 4).map(([t, d], i) => `<li${i === 0 ? ' class="cor"' : ""}>${i === 0 ? svg(c.ramo.desenho) : ""}<h3>${t}</h3><p>${d}</p></li>`).join("")}<li class="img">${imagem(c.ramo, c.n + 3)}</li></ul></section>`,
-    colunas: (c) => `<section class="s-colunas">${cab("Serviços", c.um(c.ramo.tituloServicos))}<ul>${c.ramo.servicos.slice(0, 4).map(([t, d]) => `<li><h3>${t}</h3><p>${d}</p></li>`).join("")}</ul></section>`,
+    lista: (c) => `<section class="s-lista">${cab("Serviços", c.um(c.ramo.tituloServicos))}<ul>${c.ramo.servicos.map(([t, d]) => `<li><h3>${t}</h3>${d && `<p>${d}</p>`}</li>`).join("")}</ul></section>`,
+    grade: (c) => `<section class="s-grade fundo2">${cab("Serviços", c.um(c.ramo.tituloServicos))}<ul>${c.ramo.servicos.slice(0, 4).map(([t, d]) => `<li><h3>${t}</h3>${d && `<p>${d}</p>`}</li>`).join("")}</ul></section>`,
+    mosaico: (c) => `<section class="s-mosaico">${cab("Serviços", c.um(c.ramo.tituloServicos))}<ul>${c.ramo.servicos.slice(0, 4).map(([t, d], i) => `<li${i === 0 ? ' class="cor"' : ""}>${i === 0 ? svg(c.ramo.desenho) : ""}<h3>${t}</h3>${d && `<p>${d}</p>`}</li>`).join("")}<li class="img">${imagem(c.ramo, c.n + 3)}</li></ul></section>`,
+    colunas: (c) => `<section class="s-colunas">${cab("Serviços", c.um(c.ramo.tituloServicos))}<ul>${c.ramo.servicos.slice(0, 4).map(([t, d]) => `<li><h3>${t}</h3>${d && `<p>${d}</p>`}</li>`).join("")}</ul></section>`,
   },
   sobre: {
-    lado: (c) => `<section class="o-lado">${imagem(c.ramo, c.n + 1)}<div>${cab("Sobre", c.um(c.ramo.sobre))}<p class="lead">{{nome}} atende{{#cidade}} em {{cidade}}{{/cidade}}. Se quiser saber mais, a conversa é direta com quem faz.</p>${zap("Tirar uma dúvida", "b2")}</div></section>`,
-    frase: (c) => `<section class="o-frase fundo2">${svg(c.ramo.desenho)}<blockquote>${c.um(c.ramo.sobre)}</blockquote><p>{{nome}}{{#cidade}}, {{cidade}}{{/cidade}}</p></section>`,
-    ficha: (c) => `<section class="o-ficha">${cab("Sobre", c.um(c.ramo.sobre))}<dl>{{#categoria}}<div><dt>O que é</dt><dd>{{categoria}}</dd></div>{{/categoria}}{{#cidade}}<div><dt>Cidade</dt><dd>{{cidade}}</dd></div>{{/cidade}}{{#endereco}}<div><dt>Endereço</dt><dd>{{endereco}}</dd></div>{{/endereco}}{{#telefone}}<div><dt>Telefone</dt><dd>{{telefone}}</dd></div>{{/telefone}}{{#nota}}<div><dt>No Google</dt><dd>Nota {{nota}}</dd></div>{{/nota}}</dl></section>`,
+    lado: (c) => `<section class="o-lado">${imagem(c.ramo, c.n + 1)}<div>${cab("Sobre", c.um(c.ramo.sobre))}${c.ramo.sobreDele ? `<p class="lead">${c.ramo.sobreDele}</p>` : `<p class="lead">{{nome}} atende{{#cidade}} em {{cidade}}{{/cidade}}. Se quiser saber mais, a conversa é direta com quem faz.</p>`}${zap("Tirar uma dúvida", "b2")}</div></section>`,
+    frase: (c) => `<section class="o-frase fundo2">${svg(c.ramo.desenho)}<blockquote>${c.um(c.ramo.sobre)}</blockquote>${c.ramo.sobreDele ? `<p class="lead">${c.ramo.sobreDele}</p>` : ""}<p>{{nome}}{{#cidade}}, {{cidade}}{{/cidade}}</p></section>`,
+    ficha: (c) => `<section class="o-ficha">${c.ramo.sobreDele ? `<div>${cab("Sobre", c.um(c.ramo.sobre))}<p class="lead">${c.ramo.sobreDele}</p></div>` : cab("Sobre", c.um(c.ramo.sobre))}<dl>{{#categoria}}<div><dt>O que é</dt><dd>{{categoria}}</dd></div>{{/categoria}}{{#cidade}}<div><dt>Cidade</dt><dd>{{cidade}}</dd></div>{{/cidade}}{{#endereco}}<div><dt>Endereço</dt><dd>{{endereco}}</dd></div>{{/endereco}}{{#telefone}}<div><dt>Telefone</dt><dd>{{telefone}}</dd></div>{{/telefone}}{{#nota}}<div><dt>No Google</dt><dd>Nota {{nota}}</dd></div>{{/nota}}</dl></section>`,
   },
   passos: {
     linha: (c) => `<section class="p-linha">${cab("Como funciona", "Simples do começo ao fim")}<ol>${c.ramo.passos.map(([t, d]) => `<li><h3>${t}</h3><p>${d}</p></li>`).join("")}</ol></section>`,
@@ -222,12 +262,24 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 30px;p
 @media(max-width:820px){.t-dividido,.o-lado,.o-ficha,.d-sanfona,.d-lado,.c-dividido{grid-template-columns:minmax(0,1fr)}.t-dividido .arte{aspect-ratio:1}.s-lista li{grid-template-columns:1fr}.s-grade ul,.s-mosaico ul,.p-linha ol,.p-blocos ol,.d-cartoes ul{grid-template-columns:minmax(0,1fr)}.s-grade li,.p-blocos li{min-height:180px}.s-mosaico .cor{grid-row:auto;min-height:280px}.s-colunas ul{grid-template-columns:minmax(0,1fr)}.s-colunas li{padding:22px 0}.s-colunas li+li{border-left:0;border-top:1px solid var(--ln)}.p-linha ol{gap:0}.p-linha li{padding:0 0 34px 38px}.p-linha li::before{top:8px;bottom:-8px;left:8px;right:auto;width:2px;height:auto}.p-linha li:last-child::before{display:none}.p-escada li:nth-child(n){margin-left:0;padding:22px;gap:20px}.t-centro .tira{gap:8px}.t-moldura .placa{width:100%;margin-top:-70px;padding:28px 18px 0}.acoes .b{flex:1 1 100%}.o-ficha dl div,.c-dividido dl div{grid-template-columns:96px 1fr}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.b{transition:none}}`;
 
+const LOGO_CSS = `.logo-d{padding:22px max(22px,calc(50vw - 590px)) 0}.logo-d img{width:auto;height:auto;max-width:min(220px,56vw);max-height:84px;border-radius:min(var(--r),14px)}.logo-d+header.topo{padding-top:clamp(30px,5vw,64px)}.logo-d+header.t-foto,.logo-d+header.t-cartaz,.logo-d+header.t-moldura{margin-top:22px}`;
+
 const tag = (s: string) => s.replace(/[^a-z]/g, "");
 
 /** A página inteira, com {{variáveis}} para preencher com o negócio. A mesma receita dá sempre a mesma página. */
-export function montar(rc: Receita): string {
-  const ramo = ramoPorId(rc.ramo);
-  const p = PALETAS.find((x) => x.id === rc.paleta) ?? PALETAS[0];
+export function montar(rc: Receita, marca?: Marca | null): string {
+  const base = ramoPorId(rc.ramo);
+  const ramo: RamoMontado = marca
+    ? {
+        ...base,
+        ...(marca.fotos.length ? { dele: [...marca.fotos] } : {}),
+        ...(marca.chamada ? { chamadas: [seguro(marca.chamada)] } : {}),
+        // Um serviço só deixaria a seção vazia.
+        ...(marca.servicos.length > 1 ? { servicos: marca.servicos.slice(0, 8).map(([t, d]) => [seguro(t), seguro(d)] as [string, string]) } : {}),
+        ...(marca.sobre ? { sobreDele: seguro(marca.sobre) } : {}),
+      }
+    : base;
+  const p: Paleta = (marca && paletaDaMarca(marca.cores)) ?? PALETAS.find((x) => x.id === rc.paleta) ?? PALETAS[0];
   const l = LETRAS.find((x) => x.id === rc.letra) ?? LETRAS[0];
   const c = CANTOS.find((x) => x.id === rc.canto) ?? CANTOS[1];
   const escura = parseInt(p.bg.slice(1, 3), 16) < 90;
@@ -255,11 +307,11 @@ export function montar(rc: Receita): string {
 <meta name="description" content="{{nome}}: {{categoria}}{{#cidade}} em {{cidade}}{{/cidade}}.">
 <style>${l.css}
 :root{--bg:${p.bg};--bg2:${p.bg2};--tx:${p.tx};--tx2:${p.tx2};--ac:${p.ac};--at:${p.at};--ln:color-mix(in srgb,${p.tx} 18%,transparent);--fd:${l.titulo};--fb:${l.corpo};--p:${l.peso};--ap:${l.aperto};--r:${c.r};--rb:${c.b}}
-${CSS}</style>
+${CSS}${marca?.logo ? LOGO_CSS : ""}</style>
 </head>
 <body class="${escura ? "escura" : tag(p.id)}">
-${corpo}
-<footer><p>{{nome}}{{#cidade}}, {{cidade}}{{/cidade}}</p><p>Página de demonstração: textos e imagens são sugestões.</p></footer>
+${marca?.logo ? `<div class="logo-d"><img src="${marca.logo}" alt="{{nome}}"></div>\n` : ""}${corpo}
+<footer><p>{{nome}}{{#cidade}}, {{cidade}}{{/cidade}}</p><p>${marca?.logo || marca?.fotos.length ? "Página de demonstração: a logo e as fotos são do próprio negócio e só ficam na página final com autorização." : "Página de demonstração: textos e imagens são sugestões."}</p></footer>
 </body>
 </html>`;
 }

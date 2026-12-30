@@ -181,6 +181,7 @@ export const NOME_TIPO: Record<string, string> = {
   get ia_escreve() { return tr("Pedir para a IA"); },
   get conversa_dono() { return tr("Conversa com a sua IA"); },
   get treino() { return tr("Treino da IA"); },
+  get raiox() { return tr("Análise do raio-x"); },
   get teste() { return tr("Testes de conexão"); },
   get transcricao() { return tr("Transcrição de áudio"); },
   get voz() { return tr("Voz (áudios enviados)"); },

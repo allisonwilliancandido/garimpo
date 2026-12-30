@@ -10,6 +10,10 @@ import { marcarEntregue, venderPara } from "@/acoes/produtos";
 import { CamposCobranca } from "@/components/campos-cobranca";
 import { listarProdutos, modeloDoProduto, produtoEmFoco } from "@/lib/produtos";
 import { proximoPasso } from "@/lib/proximo";
+import { DossieNegocio } from "@/components/dossie-negocio";
+import { PropostasNegocio } from "@/components/propostas-negocio";
+import { iaLigada } from "@/lib/ia/modelo";
+import { sugestaoDeProposta } from "@/lib/propostas";
 import { Expansivel, Gaveta } from "@/components/gaveta";
 import { CamposPrevia } from "@/components/gerar-previa";
 import { Icone } from "@/components/icones";
@@ -20,25 +24,28 @@ import { db } from "@/lib/db";
 import { AGENTES, ETAPAS, MOTIVOS, NOME_ETAPA, NOME_MOTIVO, ordemEtapa, type Etapa, type Motivo } from "@/lib/etapas";
 import { marcacoes, VARIAVEIS } from "@/lib/modelos";
 import { exigirUsuario } from "@/lib/sessao";
+import { linkInstagram } from "@/lib/site";
 import { numeroLegivel } from "@/lib/telefone";
 
 export const metadata = { get title() { return tr("Negócio"); } };
 
-export default async function Negocio({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cobrar?: string; fechar?: string }> }) {
+export default async function Negocio({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ cobrar?: string; fechar?: string; raiox?: string }> }) {
   await exigirUsuario();
   const { id } = await params;
-  const { cobrar, fechar } = await searchParams;
+  const { cobrar, fechar, raiox } = await searchParams;
   const n = await db.negocio.findUnique({
     where: { id },
     include: {
       eventos: { orderBy: { criadoEm: "desc" } },
       previas: { orderBy: { criadoEm: "desc" }, include: { modelo: { select: { nome: true } } } },
       cobrancas: { orderBy: { criadoEm: "desc" } },
+      dossie: true,
+      propostas: { where: { status: { not: "DESCARTADA" } }, orderBy: { criadoEm: "desc" } },
     },
   });
   if (!n) notFound();
   const [modelos, base, pages] = await Promise.all([db.modelo.findMany({ where: { ativo: true }, orderBy: { atualizadoEm: "desc" }, select: { id: true, nome: true, html: true } }), enderecoPublico(), configPages()]);
-  const [produtos, foco] = await Promise.all([listarProdutos(true), produtoEmFoco()]);
+  const [produtos, foco, ia] = await Promise.all([listarProdutos(true), produtoEmFoco(), iaLigada()]);
   const vendendo = produtos.find((p) => p.id === n.produtoId) ?? null;
   const paginaPadrao = await modeloDoProduto(vendendo ?? foco);
   const paraCobrar = produtos.map((p) => ({ id: p.id, nome: p.nome, preco: p.preco ? dinheiroNoCampo(p.preco) : "", moeda: p.moeda }));
@@ -285,6 +292,8 @@ export default async function Negocio({ params, searchParams }: { params: Promis
             )}
           </section>
 
+          <PropostasNegocio negocio={n} propostas={n.propostas} base={base} produtos={produtos} sugestao={sugestaoDeProposta(n)} />
+
           {/* linha do tempo */}
           <section>
             <h2 className="mb-3 text-[20px]">{tr("Linha do tempo")}</h2>
@@ -345,12 +354,20 @@ export default async function Negocio({ params, searchParams }: { params: Promis
               {n.instagram && (
                 <li className="flex items-start gap-3">
                   <AtSign className="mt-0.5 h-4 w-4 shrink-0 text-tinta-2" />
-                  <span>{n.instagram}</span>
+                  {linkInstagram(n.instagram) ? (
+                    <a href={linkInstagram(n.instagram)!} target="_blank" rel="noreferrer" className="truncate hover:underline">
+                      {n.instagram}
+                    </a>
+                  ) : (
+                    <span>{n.instagram}</span>
+                  )}
                 </li>
               )}
             </ul>
             {n.observacoes && <p className="mt-4 rounded-xl bg-rebaixo/60 px-3.5 py-3 text-[14px] text-tinta-2">{n.observacoes}</p>}
           </section>
+
+          <DossieNegocio negocio={n} dossie={n.dossie} aberto={!!raiox} comIa={!!ia} produtos={produtos} />
 
           {n.cobrancas.length > 0 && (
             <section className="caixa overflow-hidden">

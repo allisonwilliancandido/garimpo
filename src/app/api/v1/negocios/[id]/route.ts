@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { extrasApi } from "@/lib/mensagens-api";
 import { urlMidia } from "@/lib/midia";
 import { pararConversa } from "@/lib/negocios";
+import { perfilInstagram, separarInstagram } from "@/lib/site";
 import { normalizarNumero } from "@/lib/telefone";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +34,11 @@ export const PATCH = rota<{ id: string }>(async (req, quem, { id }) => {
   const { conversaPausada, ...resto } = d;
   const dados: Record<string, unknown> = { ...resto };
   if (d.produtoId && !(await db.produto.count({ where: { id: d.produtoId } }))) throw new ErroApi(400, "produto_invalido", "Produto não existe.");
+  if (d.instagram) dados.instagram = perfilInstagram(d.instagram) ?? d.instagram;
+  if (d.site) {
+    const antes = d.instagram === undefined ? (await db.negocio.findUnique({ where: { id }, select: { instagram: true } }))?.instagram : d.instagram;
+    Object.assign(dados, separarInstagram(d.site, antes));
+  }
   if (d.whatsapp !== undefined) {
     const w = d.whatsapp ? normalizarNumero(d.whatsapp) : null;
     if (d.whatsapp && !w) throw new ErroApi(400, "whatsapp_invalido", "WhatsApp inválido.");

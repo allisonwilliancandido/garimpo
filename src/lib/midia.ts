@@ -46,6 +46,10 @@ export async function apagarMidia(nome: string) {
 
 export const urlMidia = (nome: string | null | undefined) => (nome ? `/api/midia/${nome}` : null);
 
+/** Logo e fotos do lead dentro da página dele: endereço público, que só abre os arquivos daquela página. */
+export const urlNaPagina = (slug: string, arquivo: string) => `/p/${slug}/midia/${arquivo}`;
+export const imagensDaPagina = (html: string | null | undefined) => [...(html ?? "").matchAll(/\/p\/[a-z0-9-]+\/midia\/([a-z0-9]+-[a-f0-9]{12}\.(?:jpg|png|webp))/g)].map((m) => m[1]);
+
 export const MAX_ENVIAR = 20_000_000;
 /** O que você manda: o WhatsApp mostra JPG/PNG como foto e MP4 como vídeo; o resto vai como documento. */
 export function arquivoDe(dados: Buffer, mime: string | null | undefined, nome: string | null | undefined) {

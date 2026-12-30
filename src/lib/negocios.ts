@@ -5,6 +5,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { NOME_ETAPA, NOME_MOTIVO, ordemEtapa, type Etapa, type Motivo } from "@/lib/etapas";
 import { pediuParaParar, podeChamar } from "@/lib/nao-chamar";
+import { separarInstagram } from "@/lib/site";
 import { normalizarNumero, paisDoNumero, variantes } from "@/lib/telefone";
 import { MAX_TEXTO } from "@/lib/whatsapp/contrato";
 
@@ -135,6 +136,7 @@ export async function criarNegocio(dados: NovoNegocio, autor: Autor): Promise<{ 
   const { produtoEmFoco } = await import("@/lib/produtos");
   const produtoId = dados.produtoId ?? (await produtoEmFoco())?.id ?? null;
   const parou = await pediuParaParar(whatsapp);
+  const { site, instagram } = separarInstagram(dados.site, dados.instagram);
   const n = await db.negocio.create({
     data: {
       produtoId,
@@ -146,8 +148,9 @@ export async function criarNegocio(dados: NovoNegocio, autor: Autor): Promise<{ 
       cidade: dados.cidade ?? null,
       categoria: dados.categoria ?? null,
       endereco: dados.endereco ?? null,
-      site: dados.site ?? null,
-      instagram: dados.instagram ?? null,
+      site,
+      instagram,
+      dossie: { create: {} },
       nota: dados.nota ?? null,
       avaliacoes: dados.avaliacoes ?? null,
       linkMaps: dados.linkMaps ?? null,
@@ -161,6 +164,8 @@ export async function criarNegocio(dados: NovoNegocio, autor: Autor): Promise<{ 
   });
   await registrarEvento({ negocioId: n.id, ...autor, tipo: "NEGOCIO_CRIADO", texto: tr("Entrou na esteira{0}", dados.cidade ? ` (${dados.cidade})` : "") });
   if (parou) await registrarEvento({ negocioId: n.id, agente: "CONVERSA", tipo: "NOTA", texto: tr("Pediu para não receber mais mensagens antes de sair da esteira. Conversa parada.") });
+  // Entrou na esteira: o raio-x começa sozinho, por trás. Quem pediu para parar não é estudado.
+  else await import("@/lib/dossie/coleta").then((m) => m.pedirColeta(n.id, { auto: true })).catch((e) => console.error("[raio-x]", e instanceof Error ? e.message : e));
   return { negocio: n, novo: true };
 }
 

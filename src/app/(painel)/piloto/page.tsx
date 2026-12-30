@@ -9,7 +9,7 @@ import { Cabecalho } from "@/components/ui";
 import { MINIMO, oQueFunciona, type Linha } from "@/lib/aprendido";
 import { db } from "@/lib/db";
 import { listarProdutos, produtoEmFoco, ramosDe } from "@/lib/produtos";
-import { lerPiloto, situacaoPiloto } from "@/lib/piloto";
+import { filaCheia, lerPiloto, situacaoPiloto } from "@/lib/piloto";
 import { SLUG_MISTURA } from "@/lib/previas";
 import { garantirModelosProntos } from "@/lib/semente";
 import { exigirUsuario } from "@/lib/sessao";
@@ -36,6 +36,12 @@ export default async function Piloto() {
       <Cabecalho titulo={c.ligado ? tr("Garimpando sozinho") : tr("Piloto automático")} acoes={<LigarPiloto ligado={c.ligado} acao={alternarPiloto} />} />
 
       {c.parada && !c.ligado && <p className="pl-aviso">{tr("Ele se desligou sozinho. {0}", c.parada)}</p>}
+      {c.ligado && c.esperarDossie && s.esperando > 0 && (
+        <p className="pl-aviso">
+          <Link href="/">{s.esperando === 1 ? tr("1 negócio espera você completar o raio-x") : tr("{0} negócios esperam você completar o raio-x", s.esperando)}</Link>
+          {filaCheia(c, s.esperando) && <> · {tr("Não procuro gente nova até lá.")}</>}
+        </p>
+      )}
       {c.ligado && c.busca.aviso && <p className="pl-aviso">{c.busca.aviso}</p>}
 
       <ol className="pl-veio">
@@ -100,6 +106,9 @@ export default async function Piloto() {
               <input name="semSite" type="checkbox" defaultChecked={c.nichos.length ? c.semSite : !!vende?.semSite} />{" "}{tr("Só quem não tem site")}
             </label>
           </div>
+          <label className="pl-marca" style={{ display: "flex", alignItems: "center", gap: 9 }}>
+            <input name="esperarDossie" type="checkbox" defaultChecked={c.esperarDossie} />{" "}{tr("Esperar o raio-x do negócio antes de montar a página e chamar")}
+          </label>
           <label>
             {tr("Página que ele manda")}
             <select key={c.modeloId} name="modeloId" defaultValue={c.modeloId ?? ""} className="campo">

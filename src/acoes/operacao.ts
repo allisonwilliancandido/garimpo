@@ -16,7 +16,7 @@ import { criarNegocio, moverEtapa, pararConversa, registrarEvento } from "@/lib/
 import { gerarPrevia, remisturarPrevia } from "@/lib/previas";
 import { apagarBuscaDaMemoria, guardarBusca, ligarAchado } from "@/lib/achados";
 import { buscarPorNome, buscarPorTipo, NOME_FONTE, type Lugar, type ResultadoRastro } from "@/lib/rastro";
-import { temSiteProprio } from "@/lib/site";
+import { separarInstagram, temSiteProprio } from "@/lib/site";
 import { exigirUsuario } from "@/lib/sessao";
 import { normalizarNumero, paisDoNumero } from "@/lib/telefone";
 import { whatsapp } from "@/lib/whatsapp";
@@ -252,8 +252,7 @@ export async function editarNegocio(id: string, _: Resultado, f: FormData): Prom
       cidade: r.data.cidade || null,
       categoria: r.data.categoria || null,
       endereco: r.data.endereco || null,
-      site: r.data.site || null,
-      instagram: r.data.instagram || null,
+      ...separarInstagram(r.data.site, r.data.instagram),
       observacoes: r.data.observacoes || null,
     },
   });

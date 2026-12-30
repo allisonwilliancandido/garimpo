@@ -2,11 +2,13 @@
  * Rastro — buscador do Google Maps do Garimpo (127.0.0.1 por padrão; RASTRO_HOST=0.0.0.0 no Docker).
  * Usa um coletor próprio (collector.ts, URL direta do Maps) com o parser e os seletores em src/maps/. Perfil do Chromium em .local/rastro-profile.
  * Uma busca por vez, pausa aleatória de 5–15 s entre buscas, máximo de 20 buscas/hora.
+ * Também lê um perfil público do Instagram por vez (instagram.ts), com limites próprios e bem menores.
  */
 import http from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { collectPlaces, type CollectInput } from "./collector";
+import { lerPerfil, PerfilIndisponivel } from "./instagram";
 import { mapsBrowser } from "./maps/browser-manager";
 import { MapsActionRequired, type MapsLead } from "./maps/types";
 
@@ -21,6 +23,9 @@ const SEARCH_TIMEOUT_MS = (Number(process.env.RASTRO_TIMEOUT_SEGUNDOS) * 1000) |
 const MAX_PER_HOUR = Number(process.env.RASTRO_LIMITE_HORA) || 20;
 const MAX_RESULTS = Math.min(20, Number(process.env.RASTRO_MAX_RESULTADOS) || 20);
 const MAX_BODY_BYTES = 10_000;
+const PERFIS_HORA = Number(process.env.RASTRO_PERFIS_HORA) || 12;
+const PERFIS_DIA = Number(process.env.RASTRO_PERFIS_DIA) || 40;
+const PERFIL_TIMEOUT_MS = 60_000;
 
 type Lugar = { placeId: string | null; nome: string; endereco: string | null; nota: number | null; totalAvaliacoes: number | null; site: string | null; telefone: string | null; linkMaps: string | null; categoria: string | null; latitude: number | null; longitude: number | null };
 
@@ -37,6 +42,8 @@ const vizinhosSchema = z.object({
   /** Em volta de um ponto: abre o Maps centrado nele, no zoom que cobre o raio. */
   perto: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), raioKm: z.number().min(1).max(100) }).optional(),
 });
+
+const perfilSchema = z.object({ perfil: z.string().regex(/^[a-z0-9._]{1,30}$/), idioma: z.enum(["pt-BR", "en", "es"]).default("pt-BR") });
 
 class HttpError extends Error {
   constructor(public readonly status: number, public readonly body: Record<string, unknown>) { super(String(body.motivo ?? status)); }
@@ -90,6 +97,52 @@ function enqueue(job: (isCancelled: () => boolean, found: MapsLead[]) => Promise
     };
     tail = tail.then(run, run);
   });
+}
+
+// ---- Perfis do Instagram: ritmo próprio. Fora dele a resposta é "volte depois", sem segurar a fila das buscas. ----
+const perfis: number[] = [];
+let proximoPerfil = 0;
+/** O Instagram pediu login ou verificação: para tudo. Dobra a cada vez seguida, de 1 h até 24 h. */
+let paradoAte = 0;
+let paradas = 0;
+
+function vagaDePerfil() {
+  const agora = Date.now();
+  const recusar = (motivo: string, ate: number, status = 429) => { throw new HttpError(status, { motivo, tenteEmSegundos: Math.max(1, Math.ceil((ate - agora) / 1000)) }); };
+  while (perfis.length && perfis[0] <= agora - 86_400_000) perfis.shift();
+  if (agora < paradoAte) recusar("instagram_parado", paradoAte, 503);
+  if (agora < proximoPerfil) recusar("muito_cedo", proximoPerfil);
+  if (perfis.length >= PERFIS_DIA) recusar("perfis_por_dia", perfis[0] + 86_400_000);
+  const naHora = perfis.filter(t => t > agora - 3_600_000);
+  if (naHora.length >= PERFIS_HORA) recusar("perfis_por_hora", naHora[0] + 3_600_000);
+  perfis.push(agora);
+  proximoPerfil = agora + 30_000 + Math.random() * 60_000;
+}
+
+/** Entra na mesma fila das buscas: o Rastro faz uma coisa por vez. */
+function lerNaFila(perfil: string, idioma: "pt-BR" | "en" | "es") {
+  const vez = tail.then(async () => {
+    try { return await lerPerfil(perfil, idioma, PERFIL_TIMEOUT_MS); }
+    finally { lastFinishedAt = Date.now(); pauseMs = 5_000 + Math.random() * 10_000; }
+  });
+  tail = vez.catch(() => undefined);
+  return vez;
+}
+
+async function perfilPublico(perfil: string, idioma: "pt-BR" | "en" | "es") {
+  vagaDePerfil();
+  try {
+    const r = await lerNaFila(perfil, idioma);
+    paradas = 0;
+    return r;
+  } catch (error) {
+    if (!(error instanceof PerfilIndisponivel)) throw error;
+    if (error.motivo === "pediu_login") {
+      paradoAte = Date.now() + Math.min(24, 2 ** paradas++) * 3_600_000;
+      console.warn(`[rastro] Instagram pediu login ou verificação: sem ler perfis até ${new Date(paradoAte).toLocaleTimeString()}`);
+    }
+    throw new HttpError(error.motivo === "nao_existe" ? 404 : 503, { motivo: error.motivo });
+  }
 }
 
 async function runSearch(input: Omit<CollectInput, "sessionId">) {
@@ -151,6 +204,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const { leads, parcial } = await enqueue((isCancelled, found) => runSearch({ termo: tipo, cidade, pais, idioma, target: limite, isCancelled, found, exclude: excluded, semSite, perto }));
     const lugares = leads.map(toLugar).filter(l => !(l.placeId && excluded.has(l.placeId)) && !(l.linkMaps && excluded.has(l.linkMaps))).slice(0, limite);
     return send(res, 200, { lugares, parcial });
+  }
+
+  if (req.method === "POST" && url.pathname === "/perfil") {
+    const { perfil, idioma } = parse(perfilSchema, await readJson(req));
+    return send(res, 200, { perfil: await perfilPublico(perfil, idioma) });
   }
 
   return send(res, 404, { motivo: "rota_inexistente" });

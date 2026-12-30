@@ -2,6 +2,7 @@ import { dinheiro, tr } from "@/lib/i18n";
 import "server-only";
 
 import { db } from "@/lib/db";
+import { pedindoDados } from "@/lib/dossie";
 import { passadasParaVoce } from "@/lib/esperando";
 import { perdidasNovas, naTela } from "@/lib/ligacoes";
 import { interessePorNegocio } from "@/lib/interesse";
@@ -9,7 +10,7 @@ import { lerPiloto } from "@/lib/piloto";
 
 /** O que pede você agora. Cada negócio aparece uma vez só, no motivo mais urgente. */
 export type ItemHoje = { id: string; nome: string; cidade: string | null; texto: string; em: Date; rascunhoId?: string; cobrancaId?: string; href?: string; nivel?: 1 | 2 | 3 };
-export type GrupoHoje = { id: "responder" | "perdidas" | "devolvidas" | "entregar" | "quentes" | "aprovar" | "retomar"; itens: ItemHoje[]; total: number };
+export type GrupoHoje = { id: "responder" | "perdidas" | "devolvidas" | "entregar" | "quentes" | "aprovar" | "retomar" | "completar"; itens: ItemHoje[]; total: number };
 
 const DIA = 86_400_000;
 const POR_GRUPO = 8;
@@ -28,7 +29,7 @@ async function perdidasParaVoce(): Promise<ItemHoje[]> {
 
 export async function oQueFazerHoje(agora = new Date()) {
   const perdidas = await perdidasParaVoce();
-  const [devolvidas, aEntregar, produtos, negocios, interesses, sugeridas, cobrancas, piloto, agendados] = await Promise.all([
+  const [devolvidas, aEntregar, produtos, negocios, interesses, sugeridas, cobrancas, piloto, agendados, semDados] = await Promise.all([
     db.cobranca.findMany({ where: { status: "DEVOLVIDA", devolucaoVistaEm: null }, orderBy: { devolvidaEm: "asc" }, include: { negocio: { select: { id: true, nome: true, cidade: true } } } }),
     db.cobranca.findMany({ where: { status: "PAGA", produtoId: { not: null }, entregueEm: null }, orderBy: { pagaEm: "asc" }, include: { negocio: { select: { id: true, nome: true, cidade: true } } } }),
     db.produto.findMany({ select: { id: true, nome: true } }),
@@ -43,9 +44,10 @@ export async function oQueFazerHoje(agora = new Date()) {
     db.cobranca.count({ where: { status: { in: ["ABERTA", "PENDENTE"] }, expiraEm: { gt: agora, lt: new Date(agora.getTime() + 2 * DIA) } } }),
     lerPiloto(),
     db.passoPiloto.findMany({ where: { estado: { in: ["PRONTO", "APROVADA", "ENVIANDO"] } }, select: { negocioId: true, estado: true } }),
+    pedindoDados(),
   ]);
   const comPiloto = new Set(agendados.filter((a) => piloto.ligado || a.estado !== "PRONTO").map((a) => a.negocioId));
-  const g: Record<GrupoHoje["id"], ItemHoje[]> = { responder: [], perdidas, devolvidas: [], entregar: [], quentes: [], aprovar: [], retomar: [] };
+  const g: Record<GrupoHoje["id"], ItemHoje[]> = { responder: [], perdidas, devolvidas: [], entregar: [], quentes: [], aprovar: [], retomar: [], completar: [] };
   const nomes = new Map(produtos.map((p) => [p.id, p.nome]));
   for (const c of devolvidas) g.devolvidas.push({ id: c.negocio?.id ?? "", nome: c.negocio?.nome ?? c.nomeCliente ?? tr("Cliente"), cidade: c.negocio?.cidade ?? null, texto: `${dinheiro(c.valor, c.moeda)} · ${c.titulo}${c.entregueEm ? tr(" · já entregue") : ""}`, em: c.devolvidaEm ?? c.criadoEm, cobrancaId: c.id });
   for (const c of aEntregar) g.entregar.push({ id: c.negocio?.id ?? "", nome: c.negocio?.nome ?? c.nomeCliente ?? tr("Cliente"), cidade: c.negocio?.cidade ?? null, texto: nomes.get(c.produtoId!) ?? c.titulo, em: c.pagaEm ?? c.criadoEm, cobrancaId: c.id });
@@ -68,6 +70,9 @@ export async function oQueFazerHoje(agora = new Date()) {
   g.responder.sort((a, b) => a.em.getTime() - b.em.getTime());
   g.quentes.sort((a, b) => b.nivel! - a.nivel! || a.em.getTime() - b.em.getTime());
   g.retomar.sort((a, b) => a.em.getTime() - b.em.getTime());
+  // Por último: quem já aparece por outro motivo não se repete aqui.
+  const jaEsta = new Set(Object.values(g).flatMap((itens) => itens.map((i) => i.id)));
+  for (const d of semDados) if (!jaEsta.has(d.id)) g.completar.push({ id: d.id, nome: d.nome, cidade: d.cidade, texto: tr("Falta: {0}.", d.faltam.map((f) => f.toLowerCase()).join(", ")), em: d.em, href: `/negocios/${d.id}?raiox=1` });
   const grupos: GrupoHoje[] = (Object.keys(g) as GrupoHoje["id"][]).map((id) => ({ id, total: g[id].length, itens: g[id].slice(0, POR_GRUPO) })).filter((x) => x.total);
   return { grupos, total: grupos.reduce((t, x) => t + x.total, 0), sugeridas, cobrancas, pilotoParado: piloto.parada };
 }

@@ -23,6 +23,10 @@ export type Travas = {
   iaPorDia: { ligado: boolean; valor: number };
   iaAtraso: { ligado: boolean; minSeg: number; maxSeg: number };
   teto: { ligado: boolean; reaisDia: number };
+  /** Ligada, o raio-x só busca e analisa quando você clica. */
+  raioxManual: { ligado: boolean };
+  perfisPorDia: { ligado: boolean; valor: number };
+  analisesPorDia: { ligado: boolean; valor: number };
 };
 
 export type IdTrava = keyof Travas;
@@ -36,6 +40,9 @@ type Extras = {
   iaPorDia: boolean;
   iaAtraso: boolean;
   teto: Travas["teto"];
+  raioxManual: Travas["raioxManual"];
+  perfisPorDia: Travas["perfisPorDia"];
+  analisesPorDia: Travas["analisesPorDia"];
 };
 
 const EXTRAS_PADRAO: Extras = {
@@ -47,6 +54,9 @@ const EXTRAS_PADRAO: Extras = {
   iaPorDia: true,
   iaAtraso: true,
   teto: { ligado: false, reaisDia: 10 },
+  raioxManual: { ligado: false },
+  perfisPorDia: { ligado: true, valor: 30 },
+  analisesPorDia: { ligado: true, valor: 30 },
 };
 
 async function lerExtras(): Promise<Extras> {
@@ -77,6 +87,9 @@ export async function lerTravas(): Promise<Travas> {
     iaPorDia: { ligado: x.iaPorDia, valor: a.limiteDia },
     iaAtraso: { ligado: x.iaAtraso, minSeg: a.atrasoMinSeg, maxSeg: a.atrasoMaxSeg },
     teto: x.teto,
+    raioxManual: x.raioxManual,
+    perfisPorDia: x.perfisPorDia,
+    analisesPorDia: x.analisesPorDia,
   };
 }
 
@@ -142,6 +155,15 @@ export async function salvarTrava<K extends IdTrava>(id: K, dados: Partial<Trava
       const m = t as Travas["iaAtraso"];
       await salvarAgente({ atrasoMinSeg: inteiro(m.minSeg, 5, 600, 25), atrasoMaxSeg: inteiro(m.maxSeg, 5, 900, 90) });
       await gravarExtras({ ...x, iaAtraso: !!m.ligado });
+      break;
+    }
+    case "raioxManual":
+      await gravarExtras({ ...x, raioxManual: { ligado: !!(t as Travas["raioxManual"]).ligado } });
+      break;
+    case "perfisPorDia":
+    case "analisesPorDia": {
+      const m = t as Travas["perfisPorDia"];
+      await gravarExtras({ ...x, [id]: { ligado: !!m.ligado, valor: inteiro(m.valor, 1, 1000, 30) } });
       break;
     }
     case "teto": {
